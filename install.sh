@@ -94,6 +94,10 @@ for d in /etc/php/*/mods-available; do
     echo "pcre.jit=0" > "$d/pcre-jit.ini"
 done
 phpenmod pcre-jit
+for d in /etc/php/*/apache2/conf.d; do
+    [ -d "$d" ] || continue
+    printf '%s\n' 'max_input_vars = 5000' > "$d/99-neovision.ini"
+done
 
 log_step 6 "Déploiement du backend"
 if [ -d "${SCRIPT_DIR}/opt/supervision" ]; then
