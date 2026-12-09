@@ -1,4 +1,4 @@
-#!/opt/supervision/venv/bin/python
+#!/usr/bin/env python3
 import subprocess
 import json
 import os
@@ -8,13 +8,15 @@ import warnings
 warnings.filterwarnings("ignore", category=UserWarning, module="winrm")
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
-from lib.servers import get_servers, get_ssh_base_options
+from lib.servers import get_servers
 from lib.crypto import decrypt_password
 from lib.retry import run_with_retry
 from filelock import FileLock, Timeout
+
 LOCK_FILE = "/opt/supervision/data/update_ram.lock"
 LOG_FILE = "/var/log/supervision/update_ram.log"
 HISTORY_SIZE = 192
+
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 handler = RotatingFileHandler(
@@ -29,10 +31,10 @@ handler.setFormatter(
 )
 logger.addHandler(handler)
 
-def get_linux_memory_usage(ip, user):
+def get_linux_memory_usage(ip, user="neovision"):
     start = time.time()
     try:
-        cmd=["ssh"]+get_ssh_base_options()+[f"{user}@{ip}","free -m | awk 'NR==2{printf \"%.2f\", $3*100/$2}'"]
+        cmd = ["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", f"{user}@{ip}", "free -m | awk 'NR==2{printf \"%.2f\", $3*100/$2}'"]
         r = subprocess.run(
             cmd,
             capture_output=True,
@@ -129,11 +131,7 @@ def main():
                 history = []
         try:
             if s_type == "linux":
-                user = (s.get("user") or "").strip()
-                if not user:
-                    logging.warning(f"[{name}] champ 'user' absent, serveur ignoré")
-                    continue
-                val = run_with_retry(get_linux_memory_usage, 2, 2, ip, user)
+                val = run_with_retry(get_linux_memory_usage, 2, 2, ip, s.get("user") or "neovision")
             elif s_type == "windows":
                 pwd = decrypt_password(
                     s.get("enc_password")

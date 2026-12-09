@@ -1,4 +1,5 @@
 const I18N = window.UPTIME_I18N;
+function escHtml(s){const d=document.createElement('div');d.textContent=s??'';return d.innerHTML;}
 function parseUptime(str) {
     let total = 0; if (!str) return total;
     const regex = /(\d+)\s*(jour|day|hour|heure|minute|dag|giorno|tag|dia|hora|uur|stunde|ora)s?/gi; let match;
@@ -24,7 +25,7 @@ function restoreFilters() {
 }
 function handleSearchInput() {
     const input = document.getElementById("searchInput"), clearBtn = document.getElementById("clearSearchBtn");
-    clearBtn.style.display = input.value.length > 0 ? "block" : "none";
+    clearBtn.classList.toggle("visible", input.value.length > 0);
     saveFilters(); filterTable();
 }
 function clearSearch() {
@@ -34,7 +35,7 @@ function clearSearch() {
 function filterTable() {
     const filter = document.getElementById("searchInput").value.toLowerCase().trim(), bigTimeOnly = document.getElementById("bigTimeCheckbox").checked, offline21Only = document.getElementById("offline21Checkbox").checked, rows = document.querySelectorAll("#uptimeTable tbody tr");
     rows.forEach(row => {
-        const computer = row.children[0]?.textContent.toLowerCase() || "", user = row.children[1]?.textContent.toLowerCase() || "", site = row.children[2]?.textContent.toLowerCase() || "", ip = row.children[3]?.textContent.toLowerCase() || "", uptimeText = row.children[4]?.textContent || "", details = row.children[9]?.textContent.toLowerCase().trim() || "", statusText = row.dataset.status || "", lastOfflineStr = row.dataset.lastOffline || "";
+        const computer = row.children[0]?.textContent.toLowerCase() || "", user = row.children[1]?.textContent.toLowerCase() || "", logon = row.children[2]?.textContent.toLowerCase() || "", site = row.children[3]?.textContent.toLowerCase() || "", ip = row.children[4]?.textContent.toLowerCase() || "", uptimeText = row.children[5]?.textContent || "", details = row.children[10]?.textContent.toLowerCase().trim() || "", statusText = row.dataset.status || "", lastOfflineStr = row.dataset.lastOffline || "";
         let visible = false;
         if (!filter) visible = true;
         else if (filter === "null" || filter === "vide" || filter === "empty") visible = (details === "");
@@ -43,11 +44,32 @@ function filterTable() {
         else if (filter === "ok") visible = statusText === "OK";
         else if (filter === "no_response" || filter === "no response") visible = statusText === "NO_RESPONSE";
         else {
-            const searchTerms = filter.split(/\s+/).filter(Boolean);
-            visible = searchTerms.every(term => computer.includes(term) || user.includes(term) || site.includes(term) || ip.includes(term) || details.includes(term) || statusText.toLowerCase().includes(term));
+            const searchTerms = filter.split(/\s+/).filter(Boolean), updatesVal = parseInt(row.children[8]?.textContent.trim(), 10) || 0;
+            visible = searchTerms.every(term => {
+                const mMaj = term.match(/^(?:maj:)?(\d+)([+-])?$/);
+                if (mMaj && (term.startsWith("maj:") || mMaj[2])) {
+                    const n = parseInt(mMaj[1], 10), op = mMaj[2];
+                    return op === '+' ? updatesVal >= n : op === '-' ? updatesVal <= n : updatesVal === n;
+                }
+                let target = `${user} ${logon} ${computer} ${site} ${ip} ${details} ${statusText.toLowerCase()}`, query = term;
+                if (term.startsWith("logon:")) { target = logon; query = term.slice(6); }
+                else if (term.startsWith("user:")) { target = user; query = term.slice(5); }
+                else if (term.startsWith("pc:")) { target = computer; query = term.slice(3); }
+                else if (term.startsWith("site:")) { target = site; query = term.slice(5); }
+                else if (term.startsWith("ip:")) { target = ip; query = term.slice(3); }
+                else if (term.startsWith("details:")) { target = details; query = term.slice(8); }
+                const mPref = query.match(/^([a-z_-]+)(\d+)([+-])$/i);
+                if (mPref) {
+                    const pref = mPref[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), n = parseInt(mPref[2], 10), op = mPref[3], reg = new RegExp(`${pref}(\\d+)`, 'gi');
+                    let m, found = false;
+                    while ((m = reg.exec(target)) !== null) { const v = parseInt(m[1], 10); if (op === '+' ? v >= n : v <= n) { found = true; break; } }
+                    return found;
+                }
+                return target.includes(query);
+            });
         }
         if (bigTimeOnly) {
-            const isOnline = statusText === "OK", uptimeSec = parseUptime(uptimeText), isBigTime = isOnline && (uptimeSec >= 16 * 86400);
+            const isOnline = statusText === "OK", uptimeSec = parseUptime(uptimeText), isBigTime = isOnline && (uptimeSec >= 15 * 86400) && (details !== "it");
             if (!isBigTime) visible = false;
         }
         if (offline21Only) {
@@ -60,9 +82,9 @@ function filterTable() {
             }
             if (!isOfflineOver21Days || !isDetailEmpty) visible = false;
         }
-        row.style.display = visible ? "" : "none";
+        row.classList.toggle("view-hidden", !visible);
     });
-    const visibleCount = Array.from(rows).filter(r => r.style.display !== "none").length, countSpan = document.getElementById("rowCount");
+    const visibleCount = Array.from(rows).filter(r => !r.classList.contains("view-hidden")).length, countSpan = document.getElementById("rowCount");
     if (countSpan) {
         countSpan.textContent = visibleCount > 1
             ? I18N.resultPlural.replace("%d", visibleCount)
@@ -101,6 +123,7 @@ function sortTable(tableId, colIndex, type = "text", forcedOrder = null) {
             case "uptime": A = parseUptime(A); B = parseUptime(B); break;
             case "number": A = parseInt(A.replace(/[^\d-]/g, ""), 10); B = parseInt(B.replace(/[^\d-]/g, ""), 10); if (isNaN(A)) A = -1; if (isNaN(B)) B = -1; break;
             case "status": A = parseOfflineDuration(A); B = parseOfflineDuration(B); break;
+            case "date": A = new Date(a.dataset.lastSuccess ? a.dataset.lastSuccess.replace(" ", "T") : 0).getTime() || 0; B = new Date(b.dataset.lastSuccess ? b.dataset.lastSuccess.replace(" ", "T") : 0).getTime() || 0; break;
             case "text": default: return asc ? A.localeCompare(B, I18N.lang, { numeric: true }) : B.localeCompare(A, I18N.lang, { numeric: true });
         }
         return asc ? A - B : B - A;
@@ -120,7 +143,7 @@ function exportFilteredTableToCSV() {
     csvRows.push(headers.join(";"));
     const rows = table.querySelectorAll("tbody tr");
     rows.forEach(row => {
-        if (row.style.display !== "none") {
+        if (!row.classList.contains("view-hidden")) {
             const rowData = [];
             const cells = row.querySelectorAll("td");
             for (let i = 0; i < cells.length - 1; i++) {
@@ -143,14 +166,15 @@ function exportFilteredTableToCSV() {
     const url = URL.createObjectURL(blob);
     link.setAttribute("href", url);
     link.setAttribute("download", fileName);
-    link.style.visibility = "hidden";
+    link.className = "view-hidden";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 async function loadUptime() {
     try {
-        const response = await fetch('/data/pc/users.json?v=' + Date.now());
+        const response = await fetch('/api/data/users.json?file=pc/users.json&v=' + Date.now());
         if (!response.ok) return;
         const usersData = await response.json();
         const tbody = document.querySelector("#uptimeTable tbody");
@@ -161,6 +185,7 @@ async function loadUptime() {
             const pcIp = String(data.ip || "").trim();
             const uptime = data.uptime || "";
             const user = String(data.user || "");
+            const logon = String(data.logon || "");
             const site = String(data.site || "");
             const pcDetail = String(data.detail || "");
             const mac = String(data.mac || "").trim();
@@ -180,41 +205,21 @@ async function loadUptime() {
                     else timestampClass = "timestamp-old";
                 }
             }
-            const wolButton = mac
-                ? `<button class="wol-btn" data-computer="${compName}" data-mac="${mac}" data-ip="${pcIp}" onclick="wakeOnLan(this)">${I18N.wakeBtn}</button>`
-                : `<span class="wol-unavailable">${I18N.macMissing}</span>`;
+            const wolButton = mac ? `<button class="wol-btn" data-computer="${escHtml(compName)}" data-mac="${escHtml(mac)}" data-ip="${escHtml(pcIp)}" onclick="wakeOnLan(this)">${escHtml(I18N.wakeBtn)}</button>` : `<span class="wol-unavailable">${escHtml(I18N.macMissing)}</span>`;
             let offlineSince = "";
             if (status !== "OK" && data.last_offline) {
-                const d = new Date(data.last_offline.replace(" ", "T")),
-                      diff = Math.floor((Date.now() - d.getTime()) / 60000) + 30;
-                if (diff < 60) offlineSince = `<br><small>${I18N.sinceMin.replace("%d", diff)}</small>`;
-                else if (diff < 1440) offlineSince = `<br><small>${I18N.sinceHours.replace("%d", Math.floor(diff / 60))}</small>`;
-                else offlineSince = `<br><small>${I18N.sinceDays.replace("%d", Math.floor(diff / 1440))}</small>`;
+                const d = new Date(data.last_offline.replace(" ", "T")), diff = Math.floor((Date.now() - d.getTime()) / 60000) + 30;
+                if (diff < 60) offlineSince = `<br><small>${escHtml(I18N.sinceMin.replace("%d", diff))}</small>`;
+                else if (diff < 1440) offlineSince = `<br><small>${escHtml(I18N.sinceHours.replace("%d", Math.floor(diff / 60)))}</small>`;
+                else offlineSince = `<br><small>${escHtml(I18N.sinceDays.replace("%d", Math.floor(diff / 1440)))}</small>`;
             }
             const updateCount = data.updates !== undefined && data.updates !== null ? data.updates : "N/A";
             let updateDays = "N/A";
             if (data.updates === 0 && data.update_days === null) updateDays = "0";
             else if (data.update_days !== undefined && data.update_days !== null) updateDays = `${data.update_days} ${I18N.dayUnit}`;
             const tr = document.createElement("tr");
-            tr.dataset.computer = compName;
-            tr.dataset.status = status;
-            tr.dataset.uptime = uptime;
-            tr.dataset.lastSuccess = data.last_success || "";
-            tr.dataset.lastOffline = data.last_offline || "";
-            tr.dataset.detail = pcDetail;
-            tr.innerHTML = `
-                <td>${compName}</td>
-                <td>${user}</td>
-                <td>${site}</td>
-                <td>${pcIp}</td>
-                <td class="${uptimeClass}">${uptime || "N/A"}</td>
-                <td class="${statusClass}">${status}${offlineSince}</td>
-                <td class="${timestampClass}">${last}</td>
-                <td>${updateCount}</td>
-                <td>${updateDays}</td>
-                <td>${pcDetail}</td>
-                <td>${wolButton}</td>
-            `;
+            tr.dataset.computer = compName; tr.dataset.status = status; tr.dataset.uptime = uptime; tr.dataset.lastSuccess = data.last_success || ""; tr.dataset.lastOffline = data.last_offline || ""; tr.dataset.detail = pcDetail;
+            tr.innerHTML = `<td>${escHtml(compName)}</td><td>${escHtml(user)}</td><td>${escHtml(logon)}</td><td>${escHtml(site)}</td><td>${escHtml(pcIp)}</td><td class="${uptimeClass}">${escHtml(uptime || "N/A")}</td><td class="${statusClass}">${escHtml(status)}${offlineSince}</td><td class="${timestampClass}">${escHtml(last)}</td><td>${escHtml(updateCount)}</td><td>${escHtml(updateDays)}</td><td>${escHtml(pcDetail)}</td><td>${wolButton}</td>`;
             tbody.appendChild(tr);
         });
         restoreSort();
@@ -228,7 +233,7 @@ async function wakeOnLan(button) {
     if (!confirm(I18N.wakeConfirm.replace("%s", computer))) return;
     button.disabled = true; button.textContent = I18N.waking;
     try {
-        const response = await fetch("wakeonlan.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mac, ip }) }), result = await response.json();
+        const response = await fetch("wakeonlan.php", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content }, body: JSON.stringify({ mac, ip }) }), result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.message || I18N.sendFailed);
         button.textContent = I18N.woken;
         setTimeout(() => { button.textContent = I18N.wakeBtn; button.disabled = false; }, 3000);
@@ -240,5 +245,5 @@ restoreFilters();
 loadUptime();
 setInterval(loadUptime, 60000);
 const backToTopBtn = document.getElementById("backToTop");
-window.addEventListener("scroll", () => { backToTopBtn.style.display = window.scrollY > 300 ? "block" : "none"; });
+window.addEventListener("scroll", () => { backToTopBtn.classList.toggle("visible", window.scrollY > 300); });
 backToTopBtn.addEventListener("click", () => { window.scrollTo({ top: 0, behavior: "smooth" }); });

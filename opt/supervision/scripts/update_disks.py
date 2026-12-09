@@ -1,4 +1,4 @@
-#!/opt/supervision/venv/bin/python
+#!/usr/bin/env python3
 import subprocess
 import json
 import os
@@ -6,7 +6,7 @@ import logging
 import time
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
-from lib.servers import get_servers, get_ssh_base_options
+from lib.servers import get_servers
 from filelock import FileLock, Timeout
 from lib.crypto import decrypt_password
 from lib.retry import run_with_retry
@@ -37,11 +37,13 @@ def parse_size_to_gb(size_str):
     except Exception:
         logging.exception(f"Invalid size string: {size_str}")
         return 0
-def get_linux_disk_and_os(ip, user):
+
+def get_linux_disk_and_os(ip, user="neovision"):
     start = time.time()
     try:
-        cmd=["ssh"]+get_ssh_base_options()+[f"{user}@{ip}","cat /etc/os-release | grep '^PRETTY_NAME=' | cut -d= -f2 | tr -d '\"'; echo '---'; df -BG --output=source,size,pcent | tail -n +2"]
-        r = subprocess.run( cmd, capture_output=True, text=True, timeout=10)
+        cmd = ["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", f"{user}@{ip}", "cat /etc/os-release | grep '^PRETTY_NAME=' | cut -d= -f2 | tr -d '\"'; echo '---'; df -BG --output=source,size,pcent | tail -n +2"]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        duration = round(time.time() - start, 2)
         if r.returncode != 0:
             logging.error(f"[{ip}] SSH error: {r.stderr.strip()}")
             return {"error": "ssh_failed"}, ""
@@ -130,11 +132,7 @@ def main():
                 history = []
         try:
             if s_type == "linux":
-                user = (s.get("user") or "").strip()
-                if not user:
-                    logging.warning(f"[{name}] champ 'user' absent, serveur ignoré")
-                    continue
-                disks_res, os_name = run_with_retry(get_linux_disk_and_os, 2, 2, ip, user)
+                disks_res, os_name = run_with_retry(get_linux_disk_and_os, 2, 2, ip, s.get("user") or "neovision")
             elif s_type == "windows":
                 pwd = decrypt_password( s.get("enc_password"))
                 disks_res, os_name = run_with_retry( get_windows_disk_and_os, 2, 2, ip, s.get("user"), pwd)

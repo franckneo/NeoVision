@@ -1,4 +1,4 @@
-#!/opt/supervision/venv/bin/python
+#!/usr/bin/env python3
 import json
 import re
 import os
@@ -17,10 +17,7 @@ def log(message):
         f.write(f"[{NOW_STR}] {message}\n")
 def normalize_key(value):
     value = value.replace("\ufeff", "").strip().casefold()
-    return "".join(
-        char for char in unicodedata.normalize("NFD", value)
-        if unicodedata.category(char) != "Mn"
-    )
+    return "".join(char for char in unicodedata.normalize("NFD", value) if unicodedata.category(char) != "Mn")
 def extract(text, label):
     wanted = normalize_key(label)
     for line in text.splitlines():
@@ -44,6 +41,7 @@ if USERS_JSON.exists():
         log(f"Erreur lecture users.json : {e}")
 for pc, data in all_pcs.items():
     data.setdefault("user", "")
+    data.setdefault("logon", "")
     data.setdefault("site", "")
     data.setdefault("detail", "")
     data.setdefault("mac", "")
@@ -63,31 +61,17 @@ for txt_file in SOURCE.glob("*.txt"):
             computer = txt_file.stem
         computer = computer.strip().upper()
         if computer not in all_pcs:
-            all_pcs[computer] = {
-                "user": "",
-                "site": "",
-                "detail": "",
-                "mac": "",
-                "ip": "",
-                "uptime": "",
-                "status": "OFFLINE",
-                "last_success": "",
-                "last_offline": NOW_STR,
-                "updates": 0,
-                "oldest_date": None,
-                "update_days": None
-            }
+            all_pcs[computer] = {"user": "", "logon": "", "site": "", "detail": "", "mac": "", "ip": "", "uptime": "", "status": "OFFLINE", "last_success": "", "last_offline": NOW_STR, "updates": 0, "oldest_date": None, "update_days": None}
         item = all_pcs[computer]
+        raw_user = extract(text, "Utilisateur")
+        if raw_user:
+            item["logon"] = raw_user.split("\\")[-1] if "\\" in raw_user else raw_user
         ip = extract(text, "Adresse IP")
         if ip:
             item["ip"] = ip
         control_text = extract(text, "Date du controle")
         control_date = parse_date(control_text)
-        is_recent = (
-            control_date is not None
-            and control_date <= NOW
-            and NOW - control_date <= timedelta(minutes=MAX_AGE_MINUTES)
-        )
+        is_recent = (control_date is not None and control_date <= NOW and NOW - control_date <= timedelta(minutes=MAX_AGE_MINUTES))
         if is_recent:
             boot_text = extract(text, "Dernier démarrage")
             uptime_text = ""
@@ -127,16 +111,11 @@ for txt_file in SOURCE.glob("*.txt"):
 USERS_JSON.parent.mkdir(parents=True, exist_ok=True)
 users_tmp = USERS_JSON.with_suffix(".tmp")
 with users_tmp.open("w", encoding="utf-8") as f:
-    json.dump(
-        dict(sorted(all_pcs.items())),
-        f,
-        indent=4,
-        ensure_ascii=False
-    )
+    json.dump(dict(sorted(all_pcs.items())), f, indent=4, ensure_ascii=False)
     f.write("\n")
 users_tmp.replace(USERS_JSON)
 try:
-    os.chmod(USERS_JSON, 0o666)  # ou 0o664
+    os.chmod(USERS_JSON, 0o666)
     shutil.chown(USERS_JSON, user="www-data", group="www-data")
 except Exception as e:
     log(f"Erreur ajustement permissions users.json : {e}")

@@ -1,6 +1,6 @@
 function setCookie(name, value, days) {
     const expires = new Date(Date.now() + days * 86400000).toUTCString();
-    document.cookie = `${name}=${value}; expires=${expires}; path=/; SameSite=Lax`;
+    document.cookie = `${name}=${value}; expires=${expires}; path=/; domain=.cerp.be; SameSite=Lax`;
 }
 function getCookie(name) {
     return document.cookie
@@ -10,7 +10,7 @@ function getCookie(name) {
 }
 function applyLogos(enabled) {
     document.querySelectorAll(".logo").forEach(img => {
-        img.src = enabled ? "logonuit.png" : "neovision.png";
+	img.src = enabled ? "/pics/logoN.png" : "/pics/logoD.png";
     });
 }
 function applyDarkMode() {

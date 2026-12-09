@@ -8,7 +8,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="winrm")
 import winrm
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
-from lib.servers import get_servers, get_ssh_base_options
+from lib.servers import get_servers
 from lib.retry import run_with_retry
 from lib.crypto import decrypt_password
 from filelock import FileLock, Timeout
@@ -26,22 +26,23 @@ handler.setFormatter(
 )
 logger.addHandler(handler)
 
-
 def format_uptime(seconds):
     days = seconds // 86400
     hours = (seconds % 86400) // 3600
     minutes = (seconds % 3600) // 60
     return f"{days} days, {hours} hours, {minutes} minutes"
 
-def get_linux_uptime(ip, user):
+def get_linux_uptime(ip, user="neovision"):
     try:
-        cmd = ["ssh"] + get_ssh_base_options() + [f"{user}@{ip}", "cat /proc/uptime"]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", f"{user}@{ip}", "cat /proc/uptime"], capture_output=True, text=True, timeout=10)
         if r.returncode != 0:
             logging.error(f"[LINUX][{ip}] SSH error: {r.stderr.strip()}")
             return None
         uptime_seconds = int(float(r.stdout.split()[0]))
-        return {"seconds": uptime_seconds, "days": uptime_seconds // 86400}
+        return {
+            "seconds": uptime_seconds,
+            "days": uptime_seconds // 86400
+        }
     except Exception:
         logging.exception(f"[LINUX][{ip}] uptime failed")
         return None
@@ -104,10 +105,7 @@ def main():
         }
         result = None
         if srv_type == "linux":
-            if not (user or "").strip():
-                logging.warning(f"{name}: champ 'user' absent, serveur ignoré")
-            else:
-                result = run_with_retry(get_linux_uptime, 2, 2, ip, user.strip())
+            result = run_with_retry(get_linux_uptime, 2, 2, ip, user if user else "neovision")
         elif srv_type == "windows":
             pwd = decrypt_password(s.get("enc_password"))
             result = run_with_retry(

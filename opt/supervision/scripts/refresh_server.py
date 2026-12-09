@@ -6,9 +6,10 @@ import logging
 import subprocess
 from datetime import datetime
 import winrm
-from lib.servers import get_servers, get_ssh_base_options
+from lib.servers import get_servers
 from lib.crypto import decrypt_password
 from lib.retry import run_with_retry
+from lib.linux_status import get_linux_status as check_linux_status
 DATA_DIR = "/opt/supervision/data"
 LOG_FILE = "/var/log/supervision/refresh_server.log"
 CONFIG_FILE = f"{DATA_DIR}/alert_config.json"
@@ -24,7 +25,7 @@ def write_json(path, data):
         json.dump(data, f, indent=2)
     os.replace(temp, path)
 def get_ssh_cmd(user, ip, command):
-    return ["ssh"] + get_ssh_base_options() + [f"{user}@{ip}", command]
+    return ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=3", f"{user}@{ip}", command]
 def get_winrm_session(ip, user, password):
     if not password:
         raise RuntimeError("Mot de passe Windows absent")
@@ -90,14 +91,10 @@ def get_windows_ram(ip, user, password):
         return float(output.replace(",", ".").replace("%", ""))
     except Exception:
         return -1.0
-def get_linux_status(ip, user):
-    reboot = subprocess.run(get_ssh_cmd(user, ip, "test -d /run/needrestart && echo true || echo false"), capture_output=True, text=True, timeout=10).stdout.strip() == "true"
-    result = subprocess.run(get_ssh_cmd(user, ip, "apt list --upgradable 2>/dev/null | tail -n +2 | wc -l"), capture_output=True, text=True, timeout=30)
-    try:
-        updates = int(result.stdout.strip())
-    except Exception:
-        updates = 0
-    return {"updates_pending": updates, "reboot_required": reboot}
+
+def get_linux_status(ip,user):
+    return check_linux_status(ip,user)
+
 def get_windows_status(ip, user, password):
     session = get_winrm_session(ip, user, password)
     result = session.run_ps("if (Test-Path 'C:\\Scripts\\update_status.json') { Get-Content -Raw 'C:\\Scripts\\update_status.json' } else { Write-Output 'null' }")
@@ -241,9 +238,9 @@ def main():
         sys.exit(1)
     ip = server.get("ip")
     server_type = server.get("type")
-    user = (server.get("user") or "").strip()
+    user = server.get("user")
     if not user:
-        logging.error(f"Champ 'user' absent pour {target_name}")
+        logging.error(f"Utilisateur manquant pour {target_name}")
         print("Utilisateur manquant")
         sys.exit(1)
     password = decrypt_password(server.get("enc_password")) if server_type == "windows" and server.get("enc_password") else None
@@ -277,8 +274,7 @@ def main():
     except Exception:
         logging.exception("Erreur refresh status")
     try:
-        cfg = load_alert_config()
-        alert_config = cfg.get(target_name, {}) if isinstance(cfg, dict) else {}
+        alert_config = load_alert_config().get(target_name, {})
         services = (
             process_linux_services(ip, user, alert_config)
             if server_type == "linux"

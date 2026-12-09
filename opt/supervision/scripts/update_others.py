@@ -4,6 +4,11 @@ import subprocess
 import os
 import re
 import time
+import tempfile
+import shutil
+import sys
+sys.path.insert(0, "/opt/supervision")
+from lib.crypto import decrypt_password
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 INPUT_FILE = "/opt/supervision/data/others.json"
@@ -28,8 +33,34 @@ def ping_ip_with_retry(ip, retry_delay_sec=2):
     time.sleep(retry_delay_sec)
     return ping_once(ip)
 def get_snmp_once(device):
+    tmpdir = None
     try:
-        res = subprocess.run(["snmpget", "-v", str(device.get("snmp_version", "1")), "-c", str(device.get("community", "public")), "-Oqv", device["ip"], device["oid"]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
+        ver = str(device.get("snmp_version", "1"))
+        env = {**os.environ, "LC_ALL": "C"}
+        if ver == "3":
+            user = str(device.get("username", "")).strip()
+            if not user:
+                return "down", None
+            auth_pwd = decrypt_password(str(device.get("auth_password", ""))) or ""
+            priv_pwd = decrypt_password(str(device.get("privacy_password", ""))) or ""
+            level = "authPriv" if (auth_pwd and priv_pwd) else ("authNoPriv" if auth_pwd else "noAuthNoPriv")
+            def q(v):
+                return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+            lines = ["defVersion 3", "defSecurityName " + q(user), "defSecurityLevel " + level]
+            if auth_pwd:
+                lines += ["defAuthType " + str(device.get("auth_protocol", "SHA")), "defAuthPassphrase " + q(auth_pwd)]
+            if auth_pwd and priv_pwd:
+                lines += ["defPrivType " + str(device.get("priv_protocol", "AES")), "defPrivPassphrase " + q(priv_pwd)]
+            tmpdir = tempfile.mkdtemp(dir="/dev/shm", prefix="snmpv3_")
+            conf = os.path.join(tmpdir, "snmp.conf")
+            fd = os.open(conf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            env["SNMPCONFPATH"] = tmpdir + ":/etc/snmp"
+            cmd = ["snmpget", "-v", "3", "-Oqv", device["ip"], device["oid"]]
+        else:
+            cmd = ["snmpget", "-v", ver, "-c", str(device.get("community", "public")), "-Oqv", device["ip"], device["oid"]]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5, env=env)
         if res.returncode != 0:
             return "down", None
         value = res.stdout.strip()
@@ -38,6 +69,9 @@ def get_snmp_once(device):
         return "up", value
     except Exception:
         return "down", None
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 def get_snmp_with_retry(device, retry_delay_sec=2):
     status, value = get_snmp_once(device)
     if status == "up":

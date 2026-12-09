@@ -13,9 +13,9 @@ const tabToOpen=urlParams.get('tab')||localStorage.getItem('active_mailing_tab')
 if(tabToOpen&&document.getElementById(tabToOpen))switchTab(tabToOpen);
 if(typeof handleSearchInput==='function')handleSearchInput();
 });
-function openModal(modalId){document.getElementById(modalId).style.display='flex';}
-function closeModal(modalId){document.getElementById(modalId).style.display='none';}
-window.onclick=function(event){if(event.target.classList.contains('modal-overlay'))event.target.style.display='none';};
+function openModal(modalId){document.getElementById(modalId).classList.add('active');}
+function closeModal(modalId){document.getElementById(modalId).classList.remove('active');}
+window.onclick=function(event){if(event.target.classList.contains('modal-overlay'))event.target.classList.remove('active');};
 function toggleUserChannel(idx){
 const hiddenInput=document.getElementById(`channel_type_${idx}`),lblMail=document.getElementById(`lbl_mail_${idx}`),lblPush=document.getElementById(`lbl_push_${idx}`),keyBox=document.getElementById(`key_box_${idx}`);
 if(!hiddenInput||!lblMail||!lblPush||!keyBox)return;
@@ -34,10 +34,11 @@ keyBox.classList.remove('visible');
 }
 }
 function toggleGlobal(serverName,category,status){
+const token=document.querySelector('meta[name="csrf-token"]')?.content||'';
 fetch('mailing.php',{
 method:'POST',
-headers:{'Content-Type':'application/x-www-form-urlencoded'},
-body:'action=toggle_global&server='+encodeURIComponent(serverName)+'&category='+encodeURIComponent(category)+'&status='+(status?'1':'0')
+headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRF-Token':token},
+body:'action=toggle_global&server='+encodeURIComponent(serverName)+'&category='+encodeURIComponent(category)+'&status='+(status?'1':'0')+'&csrf_token='+encodeURIComponent(token)
 }).then(res=>res.json()).then(data=>{
 const errMsg=(window.MAILING_I18N&&window.MAILING_I18N.errorToggleGlobal)?window.MAILING_I18N.errorToggleGlobal:'Erreur lors de la mise à jour du statut global.';
 if(!data.success)alert(errMsg);
@@ -52,8 +53,9 @@ if(!activeTab)return;
 const rows=activeTab.querySelectorAll('tbody tr.clickable-row');
 let visibleCount=0;
 rows.forEach(row=>{
-const text=row.textContent.toLowerCase();
-if(query===''||text.includes(query)){row.style.display='';visibleCount++;}else{row.style.display='none';}
+const text=row.textContent.toLowerCase(),match=(query===''||text.includes(query));
+row.classList.toggle('view-hidden',!match);
+if(match)visibleCount++;
 });
 const rowCountEl=document.getElementById('rowCount');
 const suffix=(window.MAILING_I18N&&window.MAILING_I18N.resultsSuffix)?window.MAILING_I18N.resultsSuffix:'résultat(s)';

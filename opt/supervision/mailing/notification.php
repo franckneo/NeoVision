@@ -1,5 +1,6 @@
 <?php
 date_default_timezone_set('Europe/Brussels');
+require_once '/opt/supervision/mailing/smtp_transport.php';
 $configFile = '/opt/supervision/data/alert_config.json';
 $netConfigFile = '/opt/supervision/data/network_alert_config.json';
 $serversFile = '/opt/supervision/data/servers.json';
@@ -14,69 +15,10 @@ $rawServers = json_decode(@file_get_contents($serversFile), true) ?: [];
 $servers = isset($rawServers['servers']) && is_array($rawServers['servers']) ? $rawServers['servers'] : (is_array($rawServers) ? $rawServers : []);
 $lastState = json_decode(@file_get_contents($stateFile), true) ?: [];
 $userChannels = json_decode(@file_get_contents($channelsFile), true) ?: [];
-$mailConfigFile = '/opt/supervision/data/mail_config.json';
-$mailConfig = json_decode(@file_get_contents($mailConfigFile), true) ?: [];
 $newState = ['ping' => [], 'obsolete' => [], 'disks' => [], 'uptime' => [], 'reboot' => [], 'services' => [], 'network' => [], 'pending' => $lastState['pending'] ?? [], 'last_sent' => $lastState['last_sent'] ?? []];
 $individualQueues = [];
 $logFile = '/var/log/supervision/mailing.log';
 function writeLog($message) { global $logFile; file_put_contents($logFile, '[' . date('Y-m-d H:i:s') . '] ' . $message . PHP_EOL, FILE_APPEND); }
-function smtpRead($socket) {
-    $response = '';
-    while (($line = fgets($socket, 515)) !== false) {
-        $response .= $line;
-        if (strlen($line) < 4 || $line[3] === ' ') break;
-    }
-    return $response;
-}
-function smtpCommand($socket, $command, $expectedCodes) {
-    if ($command !== '' && fwrite($socket, $command . "\r\n") === false) throw new Exception('Écriture de la commande SMTP impossible');
-    $response = smtpRead($socket);
-    $code = (int)substr($response, 0, 3);
-    if (!in_array($code, $expectedCodes, true)) throw new Exception('SMTP ' . $code . ': ' . trim($response));
-    return $response;
-}
-function smtpSend($recipient, $subject, $message, $mailConfig) {
-    $host = trim((string)($mailConfig['smtp_host'] ?? '127.0.0.1'));
-    $port = (int)($mailConfig['smtp_port'] ?? 25);
-    $secure = strtolower(trim((string)($mailConfig['smtp_secure'] ?? 'none')));
-    if (!in_array($secure, ['none', 'tls', 'ssl'], true)) throw new Exception('Mode de chiffrement SMTP invalide: ' . $secure);
-    $context = stream_context_create(['ssl' => ['peer_name' => $host, 'verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false]]);
-    $errno = 0;
-    $errstr = '';
-    $socket = $secure === 'ssl'
-        ? @stream_socket_client('ssl://' . $host . ':' . $port, $errno, $errstr, 20, STREAM_CLIENT_CONNECT, $context)
-        : @stream_socket_client('tcp://' . $host . ':' . $port, $errno, $errstr, 20, STREAM_CLIENT_CONNECT, $context);
-    if (!$socket) throw new Exception('Connexion SMTP impossible: ' . $errstr . ' (' . $errno . ')');
-    stream_set_timeout($socket, 20);
-    try {
-        smtpCommand($socket, '', [220]);
-        $ehlo = 'localhost';
-        smtpCommand($socket, 'EHLO ' . $ehlo, [250]);
-        if ($secure === 'tls') {
-            smtpCommand($socket, 'STARTTLS', [220]);
-            if (!stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) throw new Exception('Activation STARTTLS impossible');
-            smtpCommand($socket, 'EHLO ' . $ehlo, [250]);
-        }
-        if (!empty($mailConfig['smtp_auth'])) {
-            smtpCommand($socket, 'AUTH LOGIN', [334]);
-            smtpCommand($socket, base64_encode((string)($mailConfig['smtp_user'] ?? '')), [334]);
-            smtpCommand($socket, base64_encode((string)($mailConfig['smtp_pass'] ?? '')), [235]);
-        }
-        $from = trim((string)($mailConfig['from_email'] ?? ''));
-        smtpCommand($socket, 'MAIL FROM:<' . $from . '>', [250]);
-        smtpCommand($socket, 'RCPT TO:<' . $recipient . '>', [250, 251]);
-        smtpCommand($socket, 'DATA', [354]);
-        $body = preg_replace('/\r\n|\r|\n/', "\r\n", $message);
-        $body = preg_replace('/^\./m', '..', $body);
-        $headers = 'From: ' . trim((string)($mailConfig['sender_name'] ?? '')) . ' <' . $from . ">\r\n" . 'Reply-To: ' . trim((string)($mailConfig['reply_to'] ?? $from)) . "\r\n" . 'To: ' . $recipient . "\r\n" . 'Subject: =?UTF-8?B?' . base64_encode($subject) . "?=\r\n" . 'Date: ' . date(DATE_RFC2822) . "\r\n" . "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n";
-        if (fwrite($socket, $headers . "\r\n" . $body . "\r\n.\r\n") === false) throw new Exception('Écriture du message SMTP impossible');
-        smtpCommand($socket, '', [250]);
-        smtpCommand($socket, 'QUIT', [221, 250]);
-    } finally {
-        fclose($socket);
-    }
-    return true;
-}
 function isWithinTimeRange($start, $end) {
     if (empty($start) || empty($end)) return true;
     $now = date('H:i');
@@ -159,7 +101,7 @@ function sendPushsaferNotification($recipient, $message, $userChannels) {
     if ($pushKey === '') { writeLog("[ERROR] Clé Pushsafer absente pour : {$recipient}"); return false; }
     $lang = getRecipientLang($recipient, $userChannels);
     $titles = $i18n['titles'] ?? [];
-    $title = $titles[$lang] ?? "NEO Supervision : Notification / Alerte d'état";
+    $title = $titles[$lang] ?? "Neovision : Notification / Alerte d'état";
     $postData = ['k' => $pushKey, 't' => $title, 'm' => trim($message), 's' => '11', 'v' => '3', 'i' => '1'];
     if (!empty($pushDevice)) $postData['d'] = $pushDevice;
     $ch = curl_init('https://www.pushsafer.com/api');
@@ -185,12 +127,11 @@ foreach ($servers as $s) {
     $s['services'] = $svj['services'] ?? [];
     $s['reboot_required'] = $stj['status']['reboot_required'] ?? false;
     $sCfg = $config['servers'][$name] ?? $config[$name] ?? [];
-    $isGloballyEnabled = !empty($sCfg['enabled']) || !empty($sCfg['offline_enabled']);
-    if (!$isGloballyEnabled) continue;
+    if (empty($sCfg['global_enabled'])) continue;
     if (!isWithinTimeRange($sCfg['time_start'] ?? '', $sCfg['time_end'] ?? '')) continue;
     $emails = $sCfg['emails'] ?? [];
-    $remindInterval = isset($sCfg['interval']) && $sCfg['interval'] !== ''
-        ? (int)$sCfg['interval']
+    $remindInterval = isset($sCfg['interval']) && $sCfg['interval'] !== '' 
+        ? (int)$sCfg['interval'] 
         : (int)($config['reminder_interval'] ?? 0);
     if (!empty($sCfg['offline_enabled'])) {
         $loss = $s['ping_loss'] ?? 0;
@@ -255,9 +196,10 @@ foreach ($servers as $s) {
     $services = $s['services'] ?? [];
     foreach ($services as $srvName => $srvState) {
         $srvCfg = $sCfg['services'][$srvName] ?? [];
-        $isSrvEnabled = !empty($srvCfg['enabled']) || (!empty($sCfg['wsus_enabled']) && strpos($srvName, 'wsus') === 0);
+        $isSrvEnabled = !empty($srvCfg['enabled'] ?? ($srvName === 'stagenow' && !empty($sCfg['stagenow_enabled']))) || (!empty($sCfg['wsus_enabled']) && strpos($srvName, 'wsus') === 0);
         if (!$isSrvEnabled) continue;
-        $isDown = ($srvState !== 0 && $srvState !== 'running' && $srvState !== 'active');
+        $srvStatus = is_array($srvState) ? ($srvState['status'] ?? null) : $srvState;
+        $isDown = ($srvStatus !== 0 && $srvStatus !== 'running' && $srvStatus !== 'active');
         $alertKey = "srv:{$name}:{$srvName}";
         if ($isDown) {
             $newState['services'][$name][$srvName] = true;
@@ -294,7 +236,7 @@ foreach ($networkFiles as $netType => $nFile) {
         $netItems = $rawNet;
     }
     $remindInterval = (int)($netConfig['reminder_intervals'][$netType] ?? 0);
-	$netStateFile = "/opt/supervision/data/network_{$netType}_state.json";
+    $netStateFile = "/opt/supervision/data/network_{$netType}_state.json";
     $netState = json_decode(@file_get_contents($netStateFile), true) ?: [];
     foreach ($netItems as $item) {
         if (!is_array($item)) continue;
@@ -302,11 +244,11 @@ foreach ($networkFiles as $netType => $nFile) {
         if ($dName === '') continue;
         $dCfg = $netConfig[$netType][$dName] ?? [];
         $isSnmp = strtolower((string)($item['type'] ?? '')) === 'snmp';
-		if (isset($dCfg['enabled']) && !$dCfg['enabled']) continue;
+        if (isset($dCfg['enabled']) && !$dCfg['enabled']) continue;
         if ((empty($dCfg['ping_enabled']) && empty($dCfg['warning_enabled']) && empty($dCfg['critical_enabled'])) || !isWithinTimeRange($dCfg['time_start'] ?? '', $dCfg['time_end'] ?? '')) continue;
         $emails = $dCfg['emails'] ?? [];
         $status = strtolower((string)($item['status'] ?? 'down'));
-		$maxLoss = (int)($dCfg['max_loss'] ?? 0);
+        $maxLoss = (int)($dCfg['max_loss'] ?? 0);
         $failures = (int)($item['failures_count'] ?? $netState[$dName]['failures_count'] ?? 1);
         $isDown = ($status === 'down' || $status === 'offline' || $status === 'critical') && ($failures > $maxLoss);
         $ip = $item['ip'] ?? '';
@@ -363,53 +305,63 @@ foreach ($networkFiles as $netType => $nFile) {
         }
     }
 }
-$as400StateFile = '/opt/supervision/data/as400_last_state.json';
-$as400ConfigFile = '/opt/supervision/data/as400_alert_config.json';
-$as400DbConfigFile = '/var/www/common/as400_db.php';
-$as400AlertState = json_decode(@file_get_contents($as400StateFile), true) ?: [];
-$as400Config = json_decode(@file_get_contents($as400ConfigFile), true) ?: [];
-
-if (is_array($as400Config) && is_file($as400DbConfigFile)) {
-    try {
-        $as400Db = require $as400DbConfigFile;
-        if (isset($as400Db['host'], $as400Db['user'], $as400Db['pass'], $as400Db['name'])) {
-            $pdo = new PDO("mysql:host={$as400Db['host']};dbname={$as400Db['name']};charset=utf8mb4", $as400Db['user'], $as400Db['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-            $levelsMap = ['critical' => 2, 'warning' => 3, 'notice' => 5];
-            $highestLevel = null;
-            foreach (['notice', 'warning', 'critical'] as $lvl) { if (!empty($as400Config[$lvl]['enabled'])) $highestLevel = $lvl; }
-            if ($highestLevel !== null) {
-                $maxPri = $levelsMap[$highestLevel] ?? 2;
-                $lastId = (int)($as400AlertState['last_id'] ?? 0);
-                $stmt = $pdo->prepare("SELECT id, receivedat, priority, message, fromhost FROM systemevents WHERE id > ? AND priority <= ? ORDER BY id ASC LIMIT 50");
-                $stmt->execute([$lastId, $maxPri]);
-                $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                $as400Interval = (int)($as400Config['reminder_interval'] ?? 0);
-                foreach ($rows as $r) {
-                    $lvlName = ($r['priority'] <= 2) ? 'critical' : (($r['priority'] <= 3) ? 'warning' : 'notice');
-                    $asRecipients = $as400Config[$lvlName]['emails'] ?? [];
-                    $alertKey = "as400:{$lvlName}:" . ($r['fromhost'] ?? 'host');
-                    $shouldSend = ($as400Interval === 0) || shouldSendServerAlert($alertKey, $as400Interval, $newState);
-                    if (!empty($asRecipients) && $shouldSend) {
-                        foreach ($asRecipients as $rcpt) {
-                            $rcpt = trim((string)$rcpt);
-                            if ($rcpt === '') continue;
-                            $m = "[AS400] Alerte Syslog ({$lvlName})\nDate : {$r['receivedat']}\nHost : {$r['fromhost']}\nMessage : {$r['message']}";
-                            if (!isset($individualQueues[$rcpt])) $individualQueues[$rcpt] = "";
-                            $individualQueues[$rcpt] .= $m . "\n\n" . str_repeat("-", 40) . "\n\n";
-                        }
-                    }
-                    if ((int)$r['id'] > $lastId) $lastId = (int)$r['id'];
-                }
-                $as400AlertState['last_id'] = $lastId;
-                file_put_contents($as400StateFile, json_encode($as400AlertState, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+$sevMap = ['emerg' => 0, 'panic' => 0, 'alert' => 1, 'crit' => 2, 'err' => 3, 'error' => 3, 'warning' => 4, 'warn' => 4, 'notice' => 5, 'info' => 6, 'debug' => 7];
+$syslogSources = [
+    'AS400' => ['log' => '/opt/supervision/data/AS400-syslog.json', 'cfg' => '/opt/supervision/snmp/as400_alert_config.json', 'ack' => '/opt/supervision/snmp/as400_state.json'],
+    'SNMP'  => ['log' => '/opt/supervision/snmp/SRVsnmp_logs.json', 'cfg' => '/opt/supervision/snmp/snmp_alert_config.json', 'ack' => '/opt/supervision/snmp/snmp_state.json']
+];
+foreach ($syslogSources as $srcName => $srcFiles) {
+    $sCfg = json_decode(@file_get_contents($srcFiles['cfg']), true) ?: [];
+    if (!is_array($sCfg) || !file_exists($srcFiles['log'])) continue;
+    $maxLvl = -1;
+    for ($i = 0; $i <= 7; $i++) { if (!empty($sCfg[(string)$i]['enabled'])) $maxLvl = $i; }
+    if ($maxLvl < 0) continue;
+    if ($srcName === 'AS400') {
+        $logs = [];
+        foreach (file($srcFiles['log'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            $row = json_decode($line, true);
+            if (is_array($row)) { $row['_raw_line'] = $line; $logs[] = $row; }
+        }
+    } else {
+        $rawLogs = json_decode(@file_get_contents($srcFiles['log']), true);
+        $logs = isset($rawLogs['logs']) && is_array($rawLogs['logs']) ? $rawLogs['logs'] : (is_array($rawLogs) ? $rawLogs : []);
+    }
+    $stateData = json_decode(@file_get_contents($srcFiles['ack']), true) ?: [];
+    $ackState = isset($stateData['ack']) && is_array($stateData['ack']) ? $stateData['ack'] : $stateData;
+    $deletedList = isset($stateData['deleted']) && is_array($stateData['deleted']) ? array_flip($stateData['deleted']) : [];
+    $sInterval = (int)($sCfg['reminder_interval'] ?? 0);
+    $activeKeys = [];
+    foreach ($logs as $l) {
+        if (!is_array($l)) continue;
+        $sevStr = strtolower(trim((string)($l['severity'] ?? 'info')));
+        $lvl = $sevMap[$sevStr] ?? 6;
+        if ($lvl > $maxLvl) continue;
+        $ts = (string)($l['timestamp'] ?? '');
+        $host = (string)($l['host'] ?? '');
+        $msg = (string)($l['msg'] ?? '');
+        $logId = ($srcName === 'AS400' && isset($l['_raw_line'])) ? md5($l['_raw_line']) : md5(json_encode($l));
+        if (!empty($ackState[$logId]) || isset($deletedList[$logId]) || isset($stateData['deleted'][$logId])) continue;
+        $alertKey = strtolower($srcName) . ':' . $logId;
+        $activeKeys[$alertKey] = true;
+        $rcpts = $sCfg[(string)$lvl]['emails'] ?? [];
+        if (empty($rcpts)) { for ($j = $lvl; $j <= $maxLvl; $j++) { if (!empty($sCfg[(string)$j]['enabled']) && !empty($sCfg[(string)$j]['emails'])) { $rcpts = $sCfg[(string)$j]['emails']; break; } } }
+        if (!empty($rcpts) && shouldSendServerAlert($alertKey, $sInterval, $newState)) {
+            $m = "[{$srcName}] Alerte Syslog (Niveau {$lvl} - {$sevStr})\nDate : {$ts}\nHost : {$host}\nMessage : {$msg}";
+            foreach ($rcpts as $rcpt) {
+                $rcpt = trim((string)$rcpt);
+                if ($rcpt === '') continue;
+                if (!isset($individualQueues[$rcpt])) $individualQueues[$rcpt] = "";
+                $individualQueues[$rcpt] .= $m . "\n\n" . str_repeat("-", 40) . "\n\n";
             }
         }
-    } catch (Exception $e) { writeLog('[ERROR] Traitement des alertes AS400 : ' . $e->getMessage()); }
+    }
+    $prefix = strtolower($srcName) . ':';
+    foreach (array_keys($newState['last_sent'] ?? []) as $k) { if (strpos($k, $prefix) === 0 && !isset($activeKeys[$k])) clearServerAlertKey($k, $newState); }
 }
 $result = file_put_contents($stateFile, json_encode($newState, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
 if ($result === false) writeLog("[ERROR] Impossible d'écrire dans {$stateFile}");
 else writeLog("[SUCCESS] last_state.json mis à jour");
-$subjects = $i18n['subjects'] ?? ['fr' => "Alerte Supervision Neo"];
+$subjects = $i18n['subjects'] ?? ['fr' => "Alerte Supervision"];
 foreach ($individualQueues as $recipient => $fullMessage) {
     if (empty(trim($fullMessage))) continue;
     if (getNotificationChannel($recipient, $userChannels) === 'push') {
@@ -417,18 +369,11 @@ foreach ($individualQueues as $recipient => $fullMessage) {
         continue;
     }
     $lang = getRecipientLang($recipient, $userChannels);
-    $subject = $subjects[$lang] ?? ($subjects['fr'] ?? 'Alerte Supervision Neo');
+    $subject = $subjects[$lang] ?? $subjects['fr'];
+    $headers = "From: supervision@domain\r\nReply-To: supervision@domain.com\r\nX-Mailer: PHP/" . phpversion() . "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n";
     $recipient = trim($recipient);
     writeLog("[DEBUG] Destinataire : " . var_export($recipient, true) . " [Lang: {$lang}]");
     if (!filter_var($recipient, FILTER_VALIDATE_EMAIL)) { writeLog("[ERROR] Adresse email invalide : " . var_export($recipient, true)); continue; }
-    $mailConfig['sender_name'] = trim(str_replace(["\r", "\n"], '', (string)($mailConfig['sender_name'] ?? '')));
-    $mailConfig['from_email'] = trim(str_replace(["\r", "\n"], '', (string)($mailConfig['from_email'] ?? '')));
-    $mailConfig['reply_to'] = trim(str_replace(["\r", "\n"], '', (string)($mailConfig['reply_to'] ?? $mailConfig['from_email'])));
-    if (!filter_var($mailConfig['from_email'], FILTER_VALIDATE_EMAIL) || !filter_var($mailConfig['reply_to'], FILTER_VALIDATE_EMAIL)) { writeLog('[ERROR] Configuration SMTP: adresse expéditeur ou Reply-To invalide'); continue; }
-    try {
-        smtpSend($recipient, $subject, $fullMessage, $mailConfig);
-        writeLog("[SUCCESS] Mail SMTP envoyé à : {$recipient}");
-    } catch (Exception $e) {
-        writeLog("[ERROR] Échec SMTP pour {$recipient}: " . $e->getMessage());
-    }
+    try{cvSmtpSend($recipient,$subject,$fullMessage);writeLog("[SUCCESS] Mail SMTP envoyé à : {$recipient}");}
+    catch(Throwable $e){writeLog("[ERROR] Échec SMTP pour {$recipient} : ".$e->getMessage());}
 }

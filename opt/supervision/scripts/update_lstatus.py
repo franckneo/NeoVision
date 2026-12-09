@@ -6,8 +6,9 @@ import subprocess
 from datetime import datetime
 from filelock import FileLock, Timeout
 from logging.handlers import RotatingFileHandler
-from lib.servers import get_servers, get_ssh_base_options
+from lib.servers import get_servers
 from lib.retry import run_with_retry
+from lib.linux_status import get_linux_status as check_linux_status
 STATUS_FILE="/opt/supervision/data/update_status.json"
 LOCK_FILE="/opt/supervision/data/update_lstatus.lock"
 LOG_FILE="/var/log/supervision/update_lstatus.log"
@@ -25,22 +26,10 @@ def write_status(data):
         os.replace(tmp,STATUS_FILE)
     except Exception:
         logging.exception("Failed writing update_status.json")
-
-def get_linux_update_status(ip,user):
+        logging.exception("Failed writing update_status.json")
+def get_linux_update_status(ip,user=None):
     try:
-        ssh_base=["ssh"]+get_ssh_base_options()
-        target=f"{user}@{ip}"
-        r1=subprocess.run(ssh_base+[target,"test -d /run/needrestart && echo true || echo false"],
-                          capture_output=True,text=True,timeout=10)
-        reboot_required=r1.stdout.strip()=="true"
-        r2=subprocess.run(ssh_base+[target,"apt list --upgradable 2>/dev/null | tail -n +2 | wc -l"],
-                          capture_output=True,text=True,timeout=30)
-        try:
-            updates_pending=int(r2.stdout.strip())
-        except Exception:
-            logging.exception(f"[{ip}] invalid update count")
-            updates_pending=0
-        return {"updates_pending":updates_pending,"reboot_required":reboot_required}
+        return check_linux_status(ip,user)
     except Exception:
         logging.exception(f"Linux update failed {ip}")
         return {"error":"injoignable"}
@@ -49,32 +38,68 @@ def get_linux_update_status(ip,user):
 
 def main():
     start_time=datetime.now()
-    write_status({"running":True,"message":"running","timestamp":start_time.isoformat(),"started_at":start_time.isoformat(),"pid":os.getpid()})
+
+    write_status({
+        "running":True,
+        "message":"running",
+        "timestamp":start_time.isoformat(),
+        "started_at":start_time.isoformat(),
+        "pid":os.getpid()
+    })
+
     logging.info("========== START lstatus ==========")
+
     try:
         servers=get_servers()
         linux_servers=[s for s in servers if s.get("type")=="linux"]
+
         for s in linux_servers:
             name=s.get("name")
             ip=s.get("ip")
             logging.info(f"--- {name} [{ip}] ---")
-            status={"updates_pending":0,"reboot_required":False}
-            result=run_with_retry(get_linux_update_status,2,2,ip,s.get("user") or DEFAULT_REMOTE_USER)
-            if isinstance(result,dict) and "error" not in result:
-                status=result
+            status={
+                "updates_pending":0,
+                "reboot_required":False
+            }
+            result=run_with_retry(
+                get_linux_update_status,
+                2,
+                2,
+                ip,
+                s.get("user")
+            )
+            if not isinstance(result,dict) or "error" in result:
+                logging.error(f"Status non actualisé pour {name}: {result}")
+                continue
+            status=result
             path=f"/opt/supervision/data/{name}_status.json"
             try:
                 tmp=path+".tmp"
                 with open(tmp,"w") as f:
-                    json.dump({"timestamp":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"status":status},f,indent=2)
+                    json.dump({
+                        "timestamp":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "status":status
+                    },f,indent=2)
                 os.replace(tmp,path)
             except Exception:
                 logging.exception(f"write failed {name}")
         end_time=datetime.now()
-        write_status({"running":False,"message":"done","timestamp":end_time.isoformat(),"finished_at":end_time.isoformat(),"pid":os.getpid()})
+        write_status({
+            "running":False,
+            "message":"done",
+            "timestamp":end_time.isoformat(),
+            "finished_at":end_time.isoformat(),
+            "pid":os.getpid()
+        })
         logging.info("========== END lstatus ==========")
     except Exception as e:
-        write_status({"running":False,"message":"error","error":str(e),"timestamp":datetime.now().isoformat(),"pid":os.getpid()})
+        write_status({
+            "running":False,
+            "message":"error",
+            "error":str(e),
+            "timestamp":datetime.now().isoformat(),
+            "pid":os.getpid()
+        })
         logging.exception("fatal error")
         raise
 
@@ -84,5 +109,9 @@ if __name__=="__main__":
         with lock:
             main()
     except Timeout:
-        write_status({"running":False,"message":"already running","timestamp":datetime.now().isoformat()})
+        write_status({
+            "running":False,
+            "message":"already running",
+            "timestamp":datetime.now().isoformat()
+        })
         logging.warning("already running")

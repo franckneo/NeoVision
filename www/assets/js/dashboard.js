@@ -11,23 +11,20 @@ return`${dateFormatted} (${duration})`;
 }
 return dateFormatted;
 }
+function escHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 document.querySelectorAll(".main-nav-btn").forEach(btn=>{
 btn.onclick=()=>{
 document.querySelectorAll(".main-nav-btn").forEach(b=>b.classList.remove("active"));
-document.querySelectorAll(".view-section").forEach(v=>v.style.display="none");
+document.querySelectorAll(".view-section").forEach(v=>v.classList.add("view-hidden"));
 btn.classList.add("active");
 const targetView=btn.dataset.view;
-document.getElementById(`view-${targetView}`).style.display="block";
+document.getElementById(`view-${targetView}`).classList.remove("view-hidden");
 localStorage.setItem("activeMainView",targetView);
 if(targetView==="switchs"||targetView==="aps"||targetView==="others")loadNetworkData(targetView);
 };
 });
 const savedView=localStorage.getItem("activeMainView")||"servers",activeNavBtn=document.querySelector(`.main-nav-btn[data-view="${savedView}"]`);
 if(activeNavBtn)activeNavBtn.click();
-function numericLoss(dev){
-const value=dev.loss??dev.losses??dev.packet_loss??dev.packetLoss??dev.loss_percent??0,n=parseFloat(String(value).replace('%',''));
-return Number.isFinite(n)?n:0;
-}
 function getNetworkBadgeState(dev,type,config){
 const cfg=config?.[type]?.[dev.name]||{};
 if(dev.type==='temperature'){
@@ -42,8 +39,8 @@ return'unknown';
 if(type==='others'&&String(dev.type||'').toLowerCase()==='snmp'){
 const value=parseFloat(dev.snmp),warning=parseFloat(cfg.warning_value),critical=parseFloat(cfg.critical_value);
 if(!Number.isFinite(value))return'unknown';
-if(Number.isFinite(critical)&&value>=critical)return'down';
-if(Number.isFinite(warning)&&value>=warning)return'warning';
+if(cfg.critical_enabled===true&&Number.isFinite(critical)&&value>=critical)return'down';
+if(cfg.warning_enabled===true&&Number.isFinite(warning)&&value>=warning)return'warning';
 return'up';
 }
 if(dev.status==='down'||dev.status==='offline'){
@@ -57,15 +54,11 @@ return'up';
 async function loadNetworkData(type){
 const container=document.getElementById(`${type}Quadrants`);
 if(!container)return;
-const reqId=String(Date.now())+Math.random();
-container.dataset.reqId=reqId;
 try{
-const res=await fetch(`/api/data/network_${type}.json?v=`+Date.now());
-if(!res.ok){
-if(container.dataset.reqId===reqId)container.innerHTML=`<p>${t('msg_no_data_available','Aucune donnée disponible pour le moment.')}</p>`;
-return;
-}
+const res=await fetch(`/api/data/network_${type}.json?file=network_${type}.json&v=`+Date.now());
+if(!res.ok){container.innerHTML=`<p>${t('msg_no_data_available','Aucune donnée disponible pour le moment.')}</p>`;return;}
 const rawData=await res.json();
+container.innerHTML="";
 let groupedData={};
 const globalTimestamp=rawData.timestamp||t('word_not_available','Non disponible');
 if(Array.isArray(rawData)){
@@ -78,15 +71,13 @@ groupedData[siteName].push(dev);
 groupedData=rawData.sites||rawData;
 }
 const sites=Object.keys(groupedData);
-const isBlueStyle=(type==="others"),alertConfig=await fetchNetworkAlertConfig();
-if(container.dataset.reqId!==reqId)return;
-container.innerHTML="";
 if(sites.length===0){container.innerHTML=`<p>${t('msg_no_device_found','Aucun équipement trouvé.')}</p>`;return;}
+const isBlueStyle=(type==="others"),alertConfig=await fetchNetworkAlertConfig();
 sites.forEach(site=>{
 const siteData=groupedData[site]||[],upCount=siteData.filter(d=>getNetworkBadgeState(d,type,alertConfig)==="up").length;
 const card=document.createElement("div");
 card.className="site-card";
-let html=`<div class="site-title"><span>${site}</span><small style="font-size:12px; opacity:0.8;">${upCount}/${siteData.length} UP</small></div><div class="device-grid">`;
+let html=`<div class="site-title"><span>${escHtml(site)}</span><small class="site-up-count">${upCount}/${siteData.length} UP</small></div><div class="device-grid">`;
 siteData.forEach(dev=>{
 const badgeState=getNetworkBadgeState(dev,type,alertConfig),isTemp=(dev.type==="temperature");
 const isSnmp=dev.type==="snmp";
@@ -102,12 +93,11 @@ const mins=Math.round(dev.down_duration_sec/60),hours=Math.floor(mins/60);
 tooltipText=`${t('tooltip_offline_since','Hors ligne depuis')} ~${hours>0?`${hours}h ${mins%60}min`:`${mins} min`} (${t('tooltip_last_check','Dernier relevé')} : ${lastCheck})`;
 }
 }
-html+=`<div class="device-badge ${badgeClass}" title="${tooltipText}"><div class="device-name">${dev.name}</div><div class="device-sub">${dev.ip||''}</div><div class="device-sub">${displaySub}</div></div>`;
+html+=`<div class="device-badge pointer ${badgeClass}" title="${escHtml(tooltipText)}"><div class="device-name">${escHtml(dev.name)}</div><div class="device-sub">${escHtml(dev.ip||'')}</div><div class="device-sub">${escHtml(displaySub)}</div></div>`;
 });
 html+=`</div>`;
 card.innerHTML=html;
 card.querySelectorAll('.device-badge').forEach(badge=>{
-badge.style.cursor='pointer';
 badge.onclick=()=>{
 const tabMap={switchs:'tab-switchs',aps:'tab-aps',others:'tab-others'};
 window.location=`mailing.php?tab=${encodeURIComponent(tabMap[type]||'tab-servers')}`;
@@ -117,20 +107,19 @@ container.appendChild(card);
 });
 }catch(e){
 console.error("Erreur réseau :",e);
-if(container.dataset.reqId===reqId)container.innerHTML=`<p>${t('msg_error_loading_network_data','Erreur de chargement des données réseau.')}</p>`;
+container.innerHTML=`<p>${t('msg_error_loading_network_data','Erreur de chargement des données réseau.')}</p>`;
 }
 }
 async function pollUpdateStatus(){
 const status=document.getElementById("refreshStatus"),statusReboot=document.getElementById("refreshStatusReboot");
 try{
-const res=await fetch("/api/data/update_status.json?v="+Date.now()),data=await res.json();
+const res=await fetch("/api/data/update_status.json?file=update_status.json&v="+Date.now()),data=await res.json();
 let text="Idle";
-const now=Date.now(),lastTimestamp=new Date(data.timestamp||0).getTime(),finishedAt=new Date(data.finished_at||0).getTime(),ageMin=(now-lastTimestamp)/60000;
+const now=Date.now(),lastTimestamp=new Date(data.timestamp||0).getTime(),ageMin=(now-lastTimestamp)/60000;
 if(data.running)text=t('status_in_progress',"En cours...");
 else if(data.message==="already running")text=t('status_already_running',"Déjà en cours");
 else if(data.message==="error"||data.error)text=t('status_error',"Erreur");
 else if(!data.timestamp||ageMin>10)text="Idle";
-else if(finishedAt>0)text=t('status_completed',"Terminé");
 else text=t('status_completed',"Terminé");
 if(status)status.textContent=text;
 if(statusReboot)statusReboot.textContent=text;
@@ -145,7 +134,7 @@ let SERVER_ALERT_CONFIG=window.PHP_SERVER_ALERT_CONFIG||null;
 async function fetchNetworkAlertConfig(){
 if(NETWORK_ALERT_CONFIG&&Object.keys(NETWORK_ALERT_CONFIG).length)return NETWORK_ALERT_CONFIG;
 try{
-const res=await fetch('/api/data/network_alert_config.json?v='+Date.now());
+const res=await fetch('/api/data/network_alert_config.json?file=network_alert_config.json&v='+Date.now());
 NETWORK_ALERT_CONFIG=res.ok?await res.json():{};
 }catch(e){NETWORK_ALERT_CONFIG={};}
 return NETWORK_ALERT_CONFIG;
@@ -153,12 +142,12 @@ return NETWORK_ALERT_CONFIG;
 async function fetchServerAlertConfig(){
 if(SERVER_ALERT_CONFIG&&Object.keys(SERVER_ALERT_CONFIG).length)return SERVER_ALERT_CONFIG;
 try{
-const res=await fetch('/api/data/alert_config.json?v='+Date.now());
+const res=await fetch('/api/data/alert_config.json?file=alert_config.json&v='+Date.now());
 SERVER_ALERT_CONFIG=res.ok?await res.json():{};
 }catch(e){SERVER_ALERT_CONFIG={};}
 return SERVER_ALERT_CONFIG;
 }
-async function loadDashboardData(){try{const res=await fetch('/api/data/dashboard.json?v='+Date.now());DASHBOARD_DATA=res.ok?await res.json():{servers:[]};}catch(e){console.error("loadDashboardData:",e);DASHBOARD_DATA={servers:[]};}return DASHBOARD_DATA;}
+async function loadDashboardData(){try{const res=await fetch('/api/data/dashboard.json?file=dashboard.json&v='+Date.now());DASHBOARD_DATA=res.ok?await res.json():{servers:[]};}catch(e){console.error("loadDashboardData:",e);DASHBOARD_DATA={servers:[]};}return DASHBOARD_DATA;}
 function getServerEntry(name){
 if(!DASHBOARD_DATA||!Array.isArray(DASHBOARD_DATA.servers))return null;
 return DASHBOARD_DATA.servers.find(s=>s&&s.name===name)||null;
@@ -178,12 +167,6 @@ if(typeof s.disks==='object'&&s.disks.disks&&typeof s.disks.disks==='object'){
 return s.disks;
 }
 return null;
-}
-function getDiskHistory(s){
-if(!s)return[];
-if(Array.isArray(s.disk_history))return s.disk_history;
-if(s.disks&&typeof s.disks==='object'&&Array.isArray(s.disks.history))return s.disks.history;
-return[];
 }
 function getStatusEntry(s){
 if(!s)return{updates_pending:0,reboot_required:false,service_errors:[],status_file_timestamp:null};
@@ -215,11 +198,11 @@ ul.innerHTML='';
 const frag=document.createDocumentFragment();
 servers.forEach(s=>{
 const li=document.createElement("li");
-li.style.display="flex";li.style.alignItems="center";li.style.gap="6px";
+li.className="srv-list-item";
 const dot=document.createElement("span");
 dot.className="dot dot-unknown";dot.id=`dot-${s.name}`;
 const link=document.createElement("a");
-link.href=`details.php?server=${s.name}`;link.textContent=s.name;
+link.href=`details.php?server=${encodeURIComponent(s.name)}`;link.textContent=s.name;
 li.append(dot,link);
 frag.appendChild(li);
 });
@@ -273,11 +256,11 @@ tbody.append(...rows);
 }
 function getDiskSparklineElement(server,diskName){
 const container=document.createElement("div");
-container.style.height="30px";container.style.display="flex";container.style.alignItems="flex-end";container.style.justifyContent="center";container.style.lineHeight="0";
+container.className="sparkline-wrap";
 const placeholder=document.createElement("span");
-placeholder.textContent="—";placeholder.style.color="#999";
+placeholder.textContent="—";placeholder.className="sparkline-empty";
 container.appendChild(placeholder);
-fetch(`/api/data/${encodeURIComponent(server)}_disks.json?v=`+Date.now())
+fetch(`/api/data/${encodeURIComponent(server)}_disks.json?file=${encodeURIComponent(server)}_disks.json&v=`+Date.now())
 .then(res=>res.ok?res.json():[])
 .then(diskHistory=>{
 if(!Array.isArray(diskHistory)||diskHistory.length<2)return;
@@ -301,7 +284,7 @@ const formatDate=d=>d.toLocaleDateString(CURRENT_LOCALE,{day:"2-digit",month:"2-
 for(let i=1;i<recentHistory.length;i++){
 const previous=recentHistory[i-1],current=recentHistory[i],previousValue=previous.percent,value=current.percent,delta=value-previousValue,sign=delta>0?"+":"",tooltipText=`${formatDate(new Date(previous.date))} > ${formatDate(new Date(current.date))} : ${previousValue}% > ${value}% (${sign}${delta.toFixed(1)}%)`;
 const bar=document.createElement("div");
-bar.className="sparkbar";bar.title=tooltipText;bar.setAttribute("data-tooltip",tooltipText);bar.style.width="6px";bar.style.height=Math.max(3,Math.round(value*30/100))+"px";bar.style.margin="0 1px";bar.style.flexShrink="0";bar.style.cursor="help";bar.style.backgroundColor=delta>5?"#ef4444":(delta>2?"#f59e0b":"#10b981");
+bar.className="sparkbar sparkbar-h"+Math.max(3,Math.min(30,Math.round(value*30/100)))+" "+(delta>5?"sparkbar-crit":(delta>2?"sparkbar-warn":"sparkbar-ok"));bar.title=tooltipText;bar.setAttribute("data-tooltip",tooltipText);
 container.appendChild(bar);
 }
 }).catch(()=>{});
@@ -318,7 +301,7 @@ const alertConfig=await fetchServerAlertConfig();
 const srvCfg=(alertConfig&&alertConfig[server])?alertConfig[server]:{};
 const disksCfg=srvCfg.disks||{};
 const jsonHealth=s.health&&typeof s.health==="object"?s.health:{},jsonLevel=["ok","warning","critical","disabled"].includes(jsonHealth.level)?jsonHealth.level:null;
-const ram=getRamEntry(s),diskEntry=getDisksEntry(s),diskHistory=getDiskHistory(s),status=getStatusEntry(s),ping=getPingEntry(s),serviceErrors=Array.isArray(status.service_errors)?status.service_errors:[];
+const ram=getRamEntry(s),diskEntry=getDisksEntry(s),status=getStatusEntry(s),ping=getPingEntry(s),serviceErrors=Array.isArray(status.service_errors)?status.service_errors:[];
 let ramVal='N/A',ramTs='-',ramCls='',level='ok',causes=[];
 const uptimeStr=String(s.uptime||'').toLowerCase();
 const isUnreachable=uptimeStr.includes('injoignable')||uptimeStr.includes('unreachable');
@@ -337,14 +320,14 @@ const ramWarnEn=srvCfg.ram_warn_enabled??false;
 const ramCritEn=srvCfg.ram_crit_enabled??srvCfg.ram_enabled??false;
 const ramWarnTh=Number(srvCfg.ram_warn_threshold??80);
 const ramCritTh=Number(srvCfg.ram_crit_threshold??srvCfg.ram_threshold??90);
-if(ramCritEn&&pct>=ramCritTh){ramCls='ram-alert';level='critical';causes.push(`RAM ${pct}%`);}
-else if(ramWarnEn&&pct>=ramWarnTh){ramCls='ram-alert';if(level==='ok')level='warning';causes.push(`RAM ${pct}%`);}
+if(ramCritEn&&pct>=ramCritTh){ramCls='ram-alert';level='critical';if(!Array.isArray(jsonHealth.causes)||!jsonHealth.causes.some(c=>c.startsWith('RAM'))){causes.push(`RAM ${pct}%`);}}
+else if(ramWarnEn&&pct>=ramWarnTh){ramCls='ram-alert';if(level==='ok')level='warning';if(!Array.isArray(jsonHealth.causes)||!jsonHealth.causes.some(c=>c.startsWith('RAM'))){causes.push(`RAM ${pct}%`);}}
 }
 const memTbody=fragments?fragments.memory:document.querySelector("#memoryTable tbody");
 if(memTbody){
 const trMem=document.createElement("tr");
-trMem.style.cursor="pointer";trMem.onclick=()=>{window.location=`details.php?server=${server}`;};
-trMem.innerHTML=`<td>${server}</td><td class="${ramCls}">${ramVal}</td><td>${ramTs}</td>`;
+trMem.className="pointer";trMem.onclick=()=>{window.location=`details.php?server=${encodeURIComponent(server)}`;};
+trMem.innerHTML=`<td>${escHtml(server)}</td><td class="${ramCls}">${escHtml(ramVal)}</td><td>${escHtml(ramTs)}</td>`;
 memTbody.appendChild(trMem);
 }
 const diskTbody=fragments?fragments.disques:document.querySelector("#disquesTable tbody"),diskArray=diskEntry?[diskEntry]:[];
@@ -370,8 +353,8 @@ if(level==='ok')level='warning';
 causes.push(`${t('word_disk','Disque')} ${d.name} (${usedP}%)`);
 }
 const tr=document.createElement("tr");
-tr.style.cursor="pointer";tr.onclick=()=>{window.location=`details.php?server=${server}`;};
-tr.innerHTML=`<td>${server}</td><td>${d.name}</td><td>${d.total}</td><td><div style="display:flex;justify-content:space-between;width:100%"><span>${usedP}%</span><span>(${usedGB}G ${t('word_used','used')} / ${freeGB}G ${t('word_free','free')})</span></div></td><td style="text-align:center"></td><td>${diskArray[0].timestamp||status.status_file_timestamp||'-'}</td>`;
+tr.className="pointer";tr.onclick=()=>{window.location=`details.php?server=${encodeURIComponent(server)}`;};
+tr.innerHTML=`<td>${escHtml(server)}</td><td>${escHtml(d.name)}</td><td>${escHtml(d.total)}</td><td><div class="disk-usage-row"><span>${usedP}%</span><span>(${usedGB}G ${escHtml(t('word_used','used'))} / ${freeGB}G ${escHtml(t('word_free','free'))})</span></div></td><td class="text-center"></td><td>${escHtml(diskArray[0].timestamp||status.status_file_timestamp||'-')}</td>`;
 if(tr.children[4])tr.children[4].appendChild(getDiskSparklineElement(server,d.name));
 diskTbody.appendChild(tr);
 });
@@ -391,7 +374,6 @@ if(Array.isArray(jsonHealth.causes))causes.push(...jsonHealth.causes);
 }
 }
 const rawTs=s.uptime_timestamp||status.status_file_timestamp||(diskEntry?diskEntry.timestamp:null);
-let isStale=false;
 const uptimeCritTh=Number(srvCfg.uptime_crit_threshold??srvCfg.uptime_threshold??20);
 const uptimeWarnTh=Number(srvCfg.uptime_warn_threshold??15);
 if(rawTs){
@@ -414,11 +396,9 @@ if(!isNaN(lastTsMs)){
 const ageMinutes=(Date.now()-lastTsMs)/60000;
 if(ageMinutes>=uptimeCritTh){
 level='critical';
-isStale=true;
 causes.push(`${t('status_offline','Hors ligne')} (${Math.round(ageMinutes)} min)`);
 }else if(ageMinutes>=uptimeWarnTh){
 if(level==='ok')level='warning';
-isStale=true;
 causes.push(`${t('word_no_data','Pas de réponse')} (${Math.round(ageMinutes)} min)`);
 }
 }else{
@@ -426,7 +406,6 @@ console.warn(`Format de date non reconnu pour ${server}:`,rawTs);
 }
 }else{
 level='critical';
-isStale=true;
 causes.push(t('status_offline','Hors ligne'));
 }
 const offlineEn=srvCfg.offline_enabled??true;
@@ -445,15 +424,15 @@ const finalCause=causes.length>0?causes.join(', '):'-',updates=Number(status.upd
 const updTbody=fragments?fragments.update:document.querySelector("#updateTable tbody");
 if(updTbody){
 const trUpd=document.createElement("tr");
-trUpd.style.cursor="pointer";trUpd.onclick=()=>{window.location=`details.php?server=${server}`;};
-trUpd.innerHTML=`<td>${server}</td><td class="${updates>0?'reboot-required':''}">${updates}</td>`;
+trUpd.className="pointer";trUpd.onclick=()=>{window.location=`details.php?server=${encodeURIComponent(server)}`;};
+trUpd.innerHTML=`<td>${escHtml(server)}</td><td class="${updates>0?'reboot-required':''}">${updates}</td>`;
 updTbody.appendChild(trUpd);
 }
 const rebTbody=fragments?fragments.reboot:document.querySelector("#rebootTable tbody");
 if(rebTbody){
 const trReb=document.createElement("tr");
-trReb.style.cursor="pointer";trReb.onclick=()=>{window.location=`details.php?server=${server}`;};
-trReb.innerHTML=`<td>${server}</td><td class="${status.reboot_required?'reboot-required':''}">${status.reboot_required?t('word_yes','Oui'):t('word_no','Non')}</td>`;
+trReb.className="pointer";trReb.onclick=()=>{window.location=`details.php?server=${encodeURIComponent(server)}`;};
+trReb.innerHTML=`<td>${escHtml(server)}</td><td class="${status.reboot_required?'reboot-required':''}">${escHtml(status.reboot_required?t('word_yes','Oui'):t('word_no','Non'))}</td>`;
 rebTbody.appendChild(trReb);
 }
 const dot=document.getElementById(`dot-${server}`);
@@ -461,10 +440,27 @@ if(dot)dot.className=`dot dot-${level}`;
 const uptimeTbody=fragments?fragments.uptime:document.querySelector("#uptimeTable tbody");
 if(uptimeTbody){
 const trUptime=document.createElement("tr");
-trUptime.style.cursor="pointer";trUptime.onclick=()=>{window.location=`details.php?server=${server}`;};
+trUptime.className="pointer";trUptime.onclick=()=>{window.location=`details.php?server=${encodeURIComponent(server)}`;};
 const uptimeText=s.uptime||'N/A',uptimeTs=s.uptime_timestamp||'-';
-trUptime.innerHTML=`<td>${server}</td><td>${s.ip||'-'}</td><td>${uptimeText}</td><td>${uptimeTs}</td><td class="status-${level}">${level.toUpperCase()}</td><td>${finalCause}</td>`;
+trUptime.innerHTML=`<td>${escHtml(server)}</td><td>${escHtml(s.ip||'-')}</td><td>${escHtml(uptimeText)}</td><td>${escHtml(uptimeTs)}</td><td class="status-${level}">${level.toUpperCase()}</td><td>${escHtml(finalCause)}</td>`;
 uptimeTbody.appendChild(trUptime);
+}
+}
+async function updateNavDots(){
+const srvDots=Array.from(document.querySelectorAll("#serverList .dot"));
+const srvDot=document.getElementById("dot-nav-servers");
+if(srvDot&&srvDots.length){const hasCrit=srvDots.some(d=>d.classList.contains("dot-critical")),hasWarn=srvDots.some(d=>d.classList.contains("dot-warning")),hasOk=srvDots.some(d=>d.classList.contains("dot-ok"));srvDot.className="dot "+(hasCrit?"dot-critical":(hasWarn?"dot-warning":(hasOk?"dot-ok":"dot-unknown")));}
+const alertConfig=await fetchNetworkAlertConfig();
+for(const type of ["switchs","aps","others"]){
+const dot=document.getElementById(`dot-nav-${type}`);if(!dot)continue;
+try{
+const res=await fetch(`/api/data/network_${type}.json?file=network_${type}.json&v=`+Date.now());if(!res.ok){dot.className="dot dot-unknown";continue;}
+const raw=await res.json();let devs=[];
+if(Array.isArray(raw))devs=raw;else if(raw.sites)Object.values(raw.sites).forEach(s=>devs.push(...(s||[])));else devs=Object.values(raw).flat();
+if(!devs.length){dot.className="dot dot-unknown";continue;}
+const states=devs.map(d=>getNetworkBadgeState(d,type,alertConfig));
+dot.className="dot "+(states.includes("down")?"dot-critical":(states.includes("warning")?"dot-warning":"dot-ok"));
+}catch(e){dot.className="dot dot-unknown";}
 }
 }
 async function refreshDashboard(){
@@ -478,13 +474,14 @@ document.querySelector("#disquesTable tbody")?.replaceChildren(fragments.disques
 document.querySelector("#memoryTable tbody")?.replaceChildren(fragments.memory);
 document.querySelector("#updateTable tbody")?.replaceChildren(fragments.update);
 document.querySelector("#rebootTable tbody")?.replaceChildren(fragments.reboot);
+updateNavDots();
 const currentView=localStorage.getItem("activeMainView");
 if(currentView==="switchs"||currentView==="aps"||currentView==="others")loadNetworkData(currentView);
 }
 async function runManualRefresh(){
 const btn=document.getElementById("refreshNowBtn"),status=document.getElementById("refreshStatus");
 btn.disabled=true;status.textContent=t('status_launching',"Lancement...");
-await fetch("run_update.php",{method:"POST"});
+await fetch("run_update.php",{method:"POST",headers:{"X-CSRF-Token":CSRF_TOKEN}});
 setTimeout(()=>{btn.disabled=false;},3000);
 pollUpdateStatus();
 }

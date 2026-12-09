@@ -355,7 +355,6 @@ chown root:www-data "${AUTH_CONFIG}"
 chmod 640 "${AUTH_CONFIG}"
 log_step 12 "Configuration de Sudoers"
 cat > "${SUDOERS_FILE}" <<'EOF'
-www-data ALL=(neovision) NOPASSWD: /opt/supervision/deploy_ssh.sh
 www-data ALL=(root) NOPASSWD: /opt/supervision/history/history.sh
 www-data ALL=(root) NOPASSWD: /usr/bin/fping
 www-data ALL=(root) NOPASSWD: /usr/bin/wakeonlan
