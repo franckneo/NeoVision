@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# NeoVision - Installation Ubuntu 22.04 / 24.04 / 26.04, x86_64 / aarch64
-# Exécuter en root.
 set -eo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPT_DIR="/opt/supervision"
+SCRIPTS_DIR="${OPT_DIR}/scripts"
+CONF_DIR="${OPT_DIR}/conf"
 WWW_DIR="/var/www"
 LOG_DIR="/var/log/supervision"
 SVC_USER="neovision"
@@ -13,27 +12,22 @@ APACHE_CONF="/etc/apache2/sites-available/supervision.conf"
 SUDOERS_FILE="/etc/sudoers.d/supervision"
 SECRET_KEY_FILE="${OPT_DIR}/secret.key"
 AUTH_CONFIG="${WWW_DIR}/common/auth_config.json"
-
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; NC='\033[0m'
-
 log_step()  { echo -e "\n${BLUE}======================================================================${NC}\n${CYAN}[ÉTAPE $1]${NC} $2\n${BLUE}======================================================================${NC}"; }
 log_info()  { echo -e "${GREEN}[+]${NC} $1"; }
 log_warn()  { echo -e "${YELLOW}[!]${NC} $1"; }
 log_error() { echo -e "${RED}[ERREUR]${NC} $1"; }
-
 clear || true
 echo -e "${BLUE}######################################################################${NC}"
 echo -e "${CYAN}#                     INSTALLATION DE NEOVISION                      #${NC}"
 echo -e "${BLUE}######################################################################${NC}"
-
 log_step 0 "Vérification de l'environnement"
 if [ "$EUID" -ne 0 ]; then
     log_error "Ce script doit être exécuté en root."
     exit 1
 fi
 log_info "Exécution sous root. Source : ${SCRIPT_DIR}"
-
 log_step 1 "Installation des dépendances"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -41,7 +35,6 @@ apt-get install -y apache2 cron php-ldap libapache2-mod-php php php-cli php-curl
     php-mbstring php-xml php-ssh2 jq curl fping wakeonlan openssh-client sshpass \
     python3-cryptography python3-venv python3-pip openssl sudo logrotate ssl-cert \
     iputils-ping cifs-utils
-
 log_step 2 "Création de l'utilisateur de service"
 if ! id -u "${SVC_USER}" &>/dev/null; then
     useradd --system --shell /usr/sbin/nologin --home-dir "${SVC_HOME}" --create-home "${SVC_USER}"
@@ -53,9 +46,8 @@ mkdir -p "${SVC_HOME}/.ssh"
 chmod 700 "${SVC_HOME}/.ssh"
 chown -R "${SVC_USER}:${SVC_USER}" "${SVC_HOME}"
 usermod -aG www-data "${SVC_USER}"
-
 log_step 3 "Création des répertoires, du venv Python et de la clé de chiffrement"
-mkdir -p "${OPT_DIR}"/{data/history,data/temp} "${LOG_DIR}" "${WWW_DIR}"/{supervision,common,assets}
+mkdir -p "${OPT_DIR}"/{data/history,data/temp,scripts,conf/pc} "${LOG_DIR}" "${WWW_DIR}"/{supervision,common,assets}
 if [ ! -d "${OPT_DIR}/venv" ]; then
     python3 -m venv "${OPT_DIR}/venv"
     "${OPT_DIR}/venv/bin/pip" install --upgrade pip -q
@@ -63,6 +55,9 @@ if [ ! -d "${OPT_DIR}/venv" ]; then
         "requests==2.34.2" "requests_ntlm==1.3.0" "pyspnego==0.12.3" "xmltodict==1.0.4" "filelock"
     log_info "Environnement virtuel Python créé et initialisé."
 fi
+SITE_PACKAGES="$(${OPT_DIR}/venv/bin/python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+printf '%s\n' "${OPT_DIR}" > "${SITE_PACKAGES}/supervision.pth"
+chmod 644 "${SITE_PACKAGES}/supervision.pth"
 if [ ! -s "${SECRET_KEY_FILE}" ]; then
     (
         umask 077
@@ -72,7 +67,6 @@ if [ ! -s "${SECRET_KEY_FILE}" ]; then
 else
     log_info "Clé de chiffrement existante conservée."
 fi
-
 log_step 4 "Configuration de la clé SSH du compte ${SVC_USER}"
 if [ ! -f "${SVC_HOME}/.ssh/id_ed25519" ]; then
     sudo -u "${SVC_USER}" ssh-keygen -t ed25519 -N "" -f "${SVC_HOME}/.ssh/id_ed25519" -C "neovision@$(hostname)"
@@ -84,7 +78,6 @@ chown -R "${SVC_USER}:${SVC_USER}" "${SVC_HOME}/.ssh"
 chmod 700 "${SVC_HOME}/.ssh"
 chmod 600 "${SVC_HOME}/.ssh/id_ed25519"
 chmod 644 "${SVC_HOME}/.ssh/id_ed25519.pub"
-
 log_step 5 "Activation des modules Apache"
 a2enmod rewrite ssl headers -q
 sed -i 's/^session.gc_maxlifetime = .*/session.gc_maxlifetime = 28800/' /etc/php/*/*/php.ini 2>/dev/null || true
@@ -98,7 +91,6 @@ for d in /etc/php/*/apache2/conf.d; do
     [ -d "$d" ] || continue
     printf '%s\n' 'max_input_vars = 5000' > "$d/99-neovision.ini"
 done
-
 log_step 6 "Déploiement du backend"
 if [ -d "${SCRIPT_DIR}/opt/supervision" ]; then
     cp -r "${SCRIPT_DIR}/opt/supervision/"* "${OPT_DIR}/"
@@ -109,10 +101,32 @@ elif [ -d "${SCRIPT_DIR}/opt" ]; then
 else
     log_warn "Aucun répertoire source du backend trouvé."
 fi
-if [ ! -f "${OPT_DIR}/update_lstatus.py" ]; then
+while IFS= read -r -d '' pyfile; do
+    relpath="${pyfile#"${OPT_DIR}/"}"
+    target="${SCRIPTS_DIR}/${relpath}"
+    mkdir -p "$(dirname "${target}")"
+    mv "${pyfile}" "${target}"
+done < <(find "${OPT_DIR}" -type f -name "*.py" \
+    -not -path "${SCRIPTS_DIR}/*" -not -path "${OPT_DIR}/venv/*" \
+    -not -path "${OPT_DIR}/lib/*" -not -path "${OPT_DIR}/data/*" -print0)
+if [ ! -f "${SCRIPTS_DIR}/update_lstatus.py" ]; then
     log_warn "update_lstatus.py absent du dépôt."
 fi
-
+for name in accounts mail_config others servers switchs wifi; do
+    if [ ! -f "${CONF_DIR}/${name}.json" ]; then
+        source_file="$(find "${OPT_DIR}" -type f -name "${name}.json" -not -path "${CONF_DIR}/*" -not -path "${OPT_DIR}/venv/*" -print -quit)"
+        if [ -n "${source_file}" ]; then
+            mv "${source_file}" "${CONF_DIR}/${name}.json"
+        fi
+    fi
+done
+if [ ! -f "${CONF_DIR}/pc/users.json" ]; then
+    users_file="$(find "${OPT_DIR}" -type f -path '*/pc/users.json' -not -path "${CONF_DIR}/*" -not -path "${OPT_DIR}/venv/*" -print -quit)"
+    if [ -n "${users_file}" ]; then
+        mkdir -p "${CONF_DIR}/pc"
+        mv "${users_file}" "${CONF_DIR}/pc/users.json"
+    fi
+fi
 log_step 7 "Initialisation des fichiers JSON"
 if [ ! -f "${OPT_DIR}/data/config.json" ]; then
     cat > "${OPT_DIR}/data/config.json" <<'EOF'
@@ -127,8 +141,8 @@ if [ ! -f "${OPT_DIR}/data/config.json" ]; then
 }
 EOF
 fi
-if [ ! -f "${OPT_DIR}/data/servers.json" ]; then
-    cat > "${OPT_DIR}/data/servers.json" <<'EOF'
+if [ ! -f "${CONF_DIR}/servers.json" ]; then
+    cat > "${CONF_DIR}/servers.json" <<'EOF'
 {
     "servers": [
         {
@@ -156,7 +170,6 @@ if [ ! -f "${OPT_DIR}/data/update_status.json" ]; then
 }
 EOF
 fi
-
 log_step 8 "Déploiement de l'interface web"
 if [ -d "${SCRIPT_DIR}/var-www" ]; then
     cp -r "${SCRIPT_DIR}/var-www/"* "${WWW_DIR}/"
@@ -168,7 +181,6 @@ fi
 mkdir -p "${WWW_DIR}/supervision/api"
 ln -sfn "${OPT_DIR}/data" "${WWW_DIR}/supervision/api/data"
 ln -sfn "${OPT_DIR}/data" "${WWW_DIR}/supervision/data"
-
 log_step 9 "Configuration de l'authentification"
 echo "Mode d'authentification :"
 echo "  1) Compte local"
@@ -180,7 +192,6 @@ while true; do
         *) echo "Choix invalide. Saisir 1 ou 2." ;;
     esac
 done
-
 read -r -p "Nom du compte administrateur local [admin] : " LOCAL_USERNAME
 LOCAL_USERNAME="${LOCAL_USERNAME:-admin}"
 while true; do
@@ -191,7 +202,6 @@ while true; do
 done
 LOCAL_HASH="$(php -r 'echo password_hash($argv[1], PASSWORD_DEFAULT);' "${LOCAL_PASSWORD}")"
 unset LOCAL_PASSWORD
-
 if [ "${AUTH_CHOICE}" = "2" ]; then
     read -r -p "Serveur LDAP/AD (nom DNS ou IP) : " LDAP_SERVER
     read -r -p "Port LDAP [389] : " LDAP_PORT
@@ -208,12 +218,10 @@ else
     LDAP_BASE_DN=""
     LDAP_USER_GROUP=""
 fi
-
 if ! [[ "${LDAP_PORT}" =~ ^[0-9]+$ ]] || [ "${LDAP_PORT}" -lt 1 ] || [ "${LDAP_PORT}" -gt 65535 ]; then
     log_error "Port LDAP invalide."
     exit 1
 fi
-
 export AUTH_MODE LOCAL_USERNAME LOCAL_HASH LDAP_SERVER LDAP_PORT LDAP_DOMAIN LDAP_BASE_DN LDAP_USER_GROUP
 php > "${AUTH_CONFIG}" <<'PHP'
 <?php
@@ -235,7 +243,6 @@ $config = [
 echo json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
 PHP
 unset AUTH_MODE LOCAL_HASH LDAP_SERVER LDAP_PORT LDAP_DOMAIN LDAP_BASE_DN LDAP_USER_GROUP
-
 log_step 10 "Configuration du VirtualHost Apache"
 if [ -f "${SCRIPT_DIR}/etc-apache2/sites-available/supervision.conf" ]; then
     cp "${SCRIPT_DIR}/etc-apache2/sites-available/supervision.conf" "${APACHE_CONF}"
@@ -252,7 +259,6 @@ else
     ErrorLog ${APACHE_LOG_DIR}/supervision_error.log
     CustomLog ${APACHE_LOG_DIR}/supervision_access.log combined
 </VirtualHost>
-
 <VirtualHost *:443>
     ServerName localhost
     DocumentRoot /var/www/supervision
@@ -284,7 +290,6 @@ else
 </VirtualHost>
 EOF
 fi
-
 if [ ! -f /etc/ssl/certs/ssl-cert-snakeoil.pem ]; then
     make-ssl-cert generate-default-snakeoil --force-overwrite
 fi
@@ -303,7 +308,6 @@ InaccessiblePaths=-/etc/.svn
 EOF
 systemctl daemon-reload
 systemctl restart apache2
-
 log_step 11 "Application des permissions"
 chown root:www-data "${OPT_DIR}"
 chmod 755 "${OPT_DIR}"
@@ -320,9 +324,13 @@ if [ -d "${OPT_DIR}/mailing" ]; then
     find "${OPT_DIR}/mailing" -type f -name "*.php" -exec chown root:www-data {} +
     find "${OPT_DIR}/mailing" -type f -name "*.php" -exec chmod 640 {} +
 fi
-[ -f "${OPT_DIR}/refresh_server.py" ] && chmod 755 "${OPT_DIR}/refresh_server.py"
+chown -R root:www-data "${SCRIPTS_DIR}"
+find "${SCRIPTS_DIR}" -type d -exec chmod 750 {} +
+find "${SCRIPTS_DIR}" -type f -name "*.py" -exec chmod 640 {} +
 [ -d "${OPT_DIR}/lib" ] && chmod 755 "${OPT_DIR}/lib" && find "${OPT_DIR}/lib" -type f -name "*.py" -exec chmod 644 {} +
-[ -f "${OPT_DIR}/update_lstatus.py" ] && chmod 750 "${OPT_DIR}/update_lstatus.py"
+chown -R root:www-data "${CONF_DIR}"
+find "${CONF_DIR}" -type d -exec chmod 2775 {} +
+find "${CONF_DIR}" -type f -name "*.json" -exec chmod 664 {} +
 chown "${SVC_USER}:www-data" "${SECRET_KEY_FILE}"
 chmod 640 "${SECRET_KEY_FILE}"
 chown -R www-data:www-data "${OPT_DIR}/data"
@@ -345,37 +353,34 @@ find "${WWW_DIR}/supervision" "${WWW_DIR}/common" "${WWW_DIR}/assets" -type d -e
 find "${WWW_DIR}/supervision" "${WWW_DIR}/common" "${WWW_DIR}/assets" -type f -exec chmod 644 {} + 2>/dev/null || true
 chown root:www-data "${AUTH_CONFIG}"
 chmod 640 "${AUTH_CONFIG}"
-
 log_step 12 "Configuration de Sudoers"
 cat > "${SUDOERS_FILE}" <<'EOF'
 www-data ALL=(neovision) NOPASSWD: /opt/supervision/deploy_ssh.sh
 www-data ALL=(root) NOPASSWD: /opt/supervision/history/history.sh
 www-data ALL=(root) NOPASSWD: /usr/bin/fping
 www-data ALL=(root) NOPASSWD: /usr/bin/wakeonlan
-www-data ALL=(root) NOPASSWD: /opt/supervision/venv/bin/python /opt/supervision/refresh_server.py *
+www-data ALL=(root) NOPASSWD: /opt/supervision/venv/bin/python /opt/supervision/scripts/refresh_server.py *
 EOF
 chmod 440 "${SUDOERS_FILE}"
 visudo -cf "${SUDOERS_FILE}"
-
 log_step 13 "Configuration de Cron (utilisateur ${SVC_USER})"
 cat <<'EOF' | crontab -u "${SVC_USER}" -
 MAILTO=""
 * * * * * umask 002; /usr/bin/php /opt/supervision/mailing/notification.php >> /var/log/supervision/notification.log 2>&1
-* * * * * umask 002; /bin/bash -c '/opt/supervision/venv/bin/python /opt/supervision/history/history.py & /opt/supervision/venv/bin/python /opt/supervision/update_ping.py & wait; /opt/supervision/venv/bin/python /opt/supervision/build_dashboard.py' >/dev/null 2>&1
-*/3 * * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/update_ubuntu.py >/dev/null 2>&1
-*/3 * * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/update_windows.py >/dev/null 2>&1
-*/10 * * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/update_uptime.py >/dev/null 2>&1
-*/15 * * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/update_ram.py >/dev/null 2>&1
-0 */1 * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/update_status.py >/dev/null 2>&1
-0 */6 * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/update_disks.py >/dev/null 2>&1
-1 0 * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/clean_json.py >/dev/null 2>&1
-1 0 1 * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/clean_history.py >/dev/null 2>&1
+* * * * * umask 002; /bin/bash -c '/opt/supervision/venv/bin/python /opt/supervision/scripts/history/history.py & /opt/supervision/venv/bin/python /opt/supervision/scripts/update_ping.py & wait; /opt/supervision/venv/bin/python /opt/supervision/scripts/build_dashboard.py' >/dev/null 2>&1
+*/3 * * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/scripts/update_ubuntu.py >/dev/null 2>&1
+*/3 * * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/scripts/update_windows.py >/dev/null 2>&1
+*/10 * * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/scripts/update_uptime.py >/dev/null 2>&1
+*/15 * * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/scripts/update_ram.py >/dev/null 2>&1
+0 */1 * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/scripts/update_status.py >/dev/null 2>&1
+0 */6 * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/scripts/update_disks.py >/dev/null 2>&1
+1 0 * * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/scripts/clean_json.py >/dev/null 2>&1
+1 0 1 * * umask 002; /opt/supervision/venv/bin/python /opt/supervision/scripts/clean_history.py >/dev/null 2>&1
 EOF
 if crontab -l 2>/dev/null | grep -q '/opt/supervision/'; then
     crontab -l | grep -v '/opt/supervision/' | crontab - || true
     log_info "Anciennes tâches NeoVision retirées de la crontab root."
 fi
-
 log_step 14 "Configuration de Logrotate"
 cat > /etc/logrotate.d/neovision <<'EOF'
 /var/log/supervision/*.log {
@@ -389,7 +394,6 @@ cat > /etc/logrotate.d/neovision <<'EOF'
 }
 EOF
 chmod 644 /etc/logrotate.d/neovision
-
 IP_SRV="$(hostname -I | awk '{print $1}')"
 log_step 16 "Installation terminée"
 echo -e "\n${GREEN}======================================================================${NC}"
@@ -405,3 +409,4 @@ fi
 echo " Clé SSH publique pour agents distants (compte ${SVC_USER}) :"
 cat "${SVC_HOME}/.ssh/id_ed25519.pub"
 echo -e "${GREEN}======================================================================${NC}\n"
+
