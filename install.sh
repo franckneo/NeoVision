@@ -182,16 +182,6 @@ mkdir -p "${WWW_DIR}/supervision/api"
 ln -sfn "${OPT_DIR}/data" "${WWW_DIR}/supervision/api/data"
 ln -sfn "${OPT_DIR}/data" "${WWW_DIR}/supervision/data"
 log_step 9 "Configuration de l'authentification"
-echo "Mode d'authentification :"
-echo "  1) Compte local"
-echo "  2) Annuaire LDAP / Active Directory"
-while true; do
-    read -r -p "Choix [1-2] : " AUTH_CHOICE
-    case "${AUTH_CHOICE}" in
-        1|2) break ;;
-        *) echo "Choix invalide. Saisir 1 ou 2." ;;
-    esac
-done
 read -r -p "Nom du compte administrateur local [admin] : " LOCAL_USERNAME
 LOCAL_USERNAME="${LOCAL_USERNAME:-admin}"
 while true; do
@@ -202,47 +192,45 @@ while true; do
 done
 LOCAL_HASH="$(php -r 'echo password_hash($argv[1], PASSWORD_DEFAULT);' "${LOCAL_PASSWORD}")"
 unset LOCAL_PASSWORD
-if [ "${AUTH_CHOICE}" = "2" ]; then
-    read -r -p "Serveur LDAP/AD (nom DNS ou IP) : " LDAP_SERVER
-    read -r -p "Port LDAP [389] : " LDAP_PORT
-    LDAP_PORT="${LDAP_PORT:-389}"
+read -r -p "Activer l'authentification Active Directory / LDAP ? [o/N] : " ENABLE_LDAP
+LDAP_DOMAIN=""
+LDAP_USER_GROUP=""
+if [[ "${ENABLE_LDAP}" =~ ^[oOyY]$ ]]; then
     read -r -p "Domaine AD (ex. exemple.local) : " LDAP_DOMAIN
-    read -r -p "Base DN (ex. DC=exemple,DC=local) : " LDAP_BASE_DN
-    read -r -p "Groupe AD autorisé (DN complet, vide = aucun filtre) : " LDAP_USER_GROUP
-    AUTH_MODE="ldap"
-else
-    AUTH_MODE="local"
-    LDAP_SERVER=""
-    LDAP_PORT="389"
-    LDAP_DOMAIN=""
-    LDAP_BASE_DN=""
-    LDAP_USER_GROUP=""
+    read -r -p "Utilisateur ou groupe AD autorisé (ex. IT ou CN=IT,OU=Groups, vide = tout le domaine) : " LDAP_USER_GROUP
 fi
-if ! [[ "${LDAP_PORT}" =~ ^[0-9]+$ ]] || [ "${LDAP_PORT}" -lt 1 ] || [ "${LDAP_PORT}" -gt 65535 ]; then
-    log_error "Port LDAP invalide."
-    exit 1
-fi
-export AUTH_MODE LOCAL_USERNAME LOCAL_HASH LDAP_SERVER LDAP_PORT LDAP_DOMAIN LDAP_BASE_DN LDAP_USER_GROUP
+export LOCAL_USERNAME LOCAL_HASH LDAP_DOMAIN LDAP_USER_GROUP
 php > "${AUTH_CONFIG}" <<'PHP'
 <?php
+$domain = trim((string) getenv('LDAP_DOMAIN'));
+$group = trim((string) getenv('LDAP_USER_GROUP'));
+$baseDn = $domain !== '' ? implode(',', array_map(fn($p) => 'DC=' . $p, array_filter(explode('.', $domain)))) : '';
+$allowed = $group !== '' ? [$group] : [];
 $config = [
-    'auth_mode' => getenv('AUTH_MODE'),
     'local_admin' => [
-        'enabled'       => getenv('AUTH_MODE') === 'local',
+        'enabled'       => true,
         'username'      => getenv('LOCAL_USERNAME'),
         'password_hash' => getenv('LOCAL_HASH'),
     ],
+    'local_users' => [
+        [
+            'username'      => getenv('LOCAL_USERNAME'),
+            'password_hash' => getenv('LOCAL_HASH'),
+        ],
+    ],
     'ldap' => [
-        'server'     => getenv('LDAP_SERVER'),
-        'port'       => (int) getenv('LDAP_PORT'),
-        'domain'     => getenv('LDAP_DOMAIN'),
-        'base_dn'    => getenv('LDAP_BASE_DN'),
-        'user_group' => getenv('LDAP_USER_GROUP'),
+        'enabled'       => $domain !== '',
+        'server'        => '',
+        'port'          => 389,
+        'domain'        => $domain,
+        'base_dn'       => $baseDn,
+        'user_group'    => $group,
+        'allowed_users' => $allowed,
     ],
 ];
 echo json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
 PHP
-unset AUTH_MODE LOCAL_HASH LDAP_SERVER LDAP_PORT LDAP_DOMAIN LDAP_BASE_DN LDAP_USER_GROUP
+unset LOCAL_HASH LDAP_DOMAIN LDAP_USER_GROUP ENABLE_LDAP
 log_step 10 "Configuration du VirtualHost Apache"
 if [ -f "${SCRIPT_DIR}/etc-apache2/sites-available/supervision.conf" ]; then
     cp "${SCRIPT_DIR}/etc-apache2/sites-available/supervision.conf" "${APACHE_CONF}"
@@ -352,7 +340,7 @@ chown -R root:www-data "${WWW_DIR}/supervision" "${WWW_DIR}/common" "${WWW_DIR}/
 find "${WWW_DIR}/supervision" "${WWW_DIR}/common" "${WWW_DIR}/assets" -type d -exec chmod 755 {} + 2>/dev/null || true
 find "${WWW_DIR}/supervision" "${WWW_DIR}/common" "${WWW_DIR}/assets" -type f -exec chmod 644 {} + 2>/dev/null || true
 chown root:www-data "${AUTH_CONFIG}"
-chmod 640 "${AUTH_CONFIG}"
+chmod 660 "${AUTH_CONFIG}"
 log_step 12 "Configuration de Sudoers"
 cat > "${SUDOERS_FILE}" <<'EOF'
 www-data ALL=(root) NOPASSWD: /opt/supervision/history/history.sh
