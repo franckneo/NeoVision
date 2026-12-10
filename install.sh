@@ -301,11 +301,12 @@ log_step 11 "Application des permissions"
 chown root:www-data "${OPT_DIR}"
 chmod 755 "${OPT_DIR}"
 find "${OPT_DIR}" -maxdepth 1 -type f -name "*.sh" -exec chmod 750 {} + 2>/dev/null || true
-if [ -f "${OPT_DIR}/deploy_ssh.sh" ]; then
-    chown root:"${SVC_USER}" "${OPT_DIR}/deploy_ssh.sh"
-    chmod 750 "${OPT_DIR}/deploy_ssh.sh"
+if [ -f "${SCRIPT_DIR}/usr/local/sbin/neovision-ssh" ]; then
+    cp "${SCRIPT_DIR}/usr/local/sbin/neovision-ssh" /usr/local/sbin/neovision-ssh
+    chown root:"${SVC_USER}" /usr/local/sbin/neovision-ssh
+    chmod 750 /usr/local/sbin/neovision-ssh
 else
-    log_warn "deploy_ssh.sh absent : l'envoi de clé ne fonctionnera pas."
+    log_warn "neovision-ssh absent : l'envoi de clé ne fonctionnera pas."
 fi
 if [ -d "${OPT_DIR}/mailing" ]; then
     chown root:www-data "${OPT_DIR}/mailing"
@@ -348,6 +349,7 @@ www-data ALL=(root) NOPASSWD: /opt/supervision/history/history.sh
 www-data ALL=(root) NOPASSWD: /usr/bin/fping
 www-data ALL=(root) NOPASSWD: /usr/bin/wakeonlan
 www-data ALL=(root) NOPASSWD: /opt/supervision/venv/bin/python /opt/supervision/scripts/refresh_server.py *
+www-data ALL=(neovision) NOPASSWD: /usr/local/sbin/neovision-ssh
 EOF
 chmod 440 "${SUDOERS_FILE}"
 visudo -cf "${SUDOERS_FILE}"
