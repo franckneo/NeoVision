@@ -34,7 +34,7 @@ def format_uptime(seconds):
 
 def get_linux_uptime(ip, user="neovision"):
     try:
-        r = subprocess.run(["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", f"{user}@{ip}", "cat /proc/uptime"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["ssh", "-i", "/var/lib/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/var/lib/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", f"{user}@{ip}", "cat /proc/uptime"], capture_output=True, text=True, timeout=10)
         if r.returncode != 0:
             logging.error(f"[LINUX][{ip}] SSH error: {r.stderr.strip()}")
             return None

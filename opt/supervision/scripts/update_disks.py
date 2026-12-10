@@ -41,7 +41,7 @@ def parse_size_to_gb(size_str):
 def get_linux_disk_and_os(ip, user="neovision"):
     start = time.time()
     try:
-        cmd = ["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", f"{user}@{ip}", "cat /etc/os-release | grep '^PRETTY_NAME=' | cut -d= -f2 | tr -d '\"'; echo '---'; df -BG --output=source,size,pcent | tail -n +2"]
+        cmd = ["ssh", "-i", "/var/lib/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/var/lib/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", f"{user}@{ip}", "cat /etc/os-release | grep '^PRETTY_NAME=' | cut -d= -f2 | tr -d '\"'; echo '---'; df -BG --output=source,size,pcent | tail -n +2"]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
         duration = round(time.time() - start, 2)
         if r.returncode != 0:

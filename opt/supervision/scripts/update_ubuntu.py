@@ -19,10 +19,10 @@ handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"
 logger.addHandler(handler)
 def check_systemd_service(ip, user, service_name):
     try:
-        check_exists = subprocess.run(["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", f"{user}@{ip}", f"systemctl list-unit-files {service_name}.service"], capture_output=True, text=True, timeout=8)
+        check_exists = subprocess.run(["ssh", "-i", "/var/lib/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/var/lib/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", f"{user}@{ip}", f"systemctl list-unit-files {service_name}.service"], capture_output=True, text=True, timeout=8)
         if service_name not in check_exists.stdout:
             return None
-        r = subprocess.run(["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", f"{user}@{ip}", f"systemctl is-active {service_name}"], capture_output=True, text=True, timeout=8)
+        r = subprocess.run(["ssh", "-i", "/var/lib/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/var/lib/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", f"{user}@{ip}", f"systemctl is-active {service_name}"], capture_output=True, text=True, timeout=8)
         status = r.stdout.strip()
         return status if status else "inactive"
     except Exception:
@@ -31,7 +31,7 @@ def check_systemd_service(ip, user, service_name):
 def check_tcp_port(ip, user, port):
     try:
         command = f"timeout 5 bash -c \"cat < /dev/null > /dev/tcp/127.0.0.1/{port}\""
-        result = subprocess.run(["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", f"{user}@{ip}", command], capture_output=True, text=True, timeout=8)
+        result = subprocess.run(["ssh", "-i", "/var/lib/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/var/lib/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", f"{user}@{ip}", command], capture_output=True, text=True, timeout=8)
         return "active" if result.returncode == 0 else "inactive"
 
     except Exception:

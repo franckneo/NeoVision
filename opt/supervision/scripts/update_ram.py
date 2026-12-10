@@ -34,7 +34,7 @@ logger.addHandler(handler)
 def get_linux_memory_usage(ip, user="neovision"):
     start = time.time()
     try:
-        cmd = ["ssh", "-i", "/home/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/home/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", f"{user}@{ip}", "free -m | awk 'NR==2{printf \"%.2f\", $3*100/$2}'"]
+        cmd = ["ssh", "-i", "/var/lib/neovision/.ssh/id_ed25519", "-o", "UserKnownHostsFile=/var/lib/neovision/.ssh/known_hosts", "-o", "StrictHostKeyChecking=accept-new", f"{user}@{ip}", "free -m | awk 'NR==2{printf \"%.2f\", $3*100/$2}'"]
         r = subprocess.run(
             cmd,
             capture_output=True,

@@ -53,7 +53,7 @@ if (strpbrk($password, "\r\n") !== false) {
         'error' => __('ssh_err_missing_fields', 'Le mot de passe ne peut pas contenir de retour à la ligne.')
     ]);
 }
-$pubKeyPath = '/home/neovision/.ssh/id_ed25519.pub';
+$pubKeyPath = '/var/lib/neovision/.ssh/id_ed25519.pub';
 if (!is_readable($pubKeyPath)) {
     ssh_json_response([
         'success' => false,
