@@ -10,7 +10,7 @@ $allowedLang = ['fr', 'en', 'it', 'es', 'de', 'nl', 'pt'];
 $defaultLang = 'fr';
 if (isset($_GET['lang']) && in_array((string)$_GET['lang'], $allowedLang, true)) {
     $_SESSION['lang'] = (string)$_GET['lang'];
-    setcookie('lang', $_SESSION['lang'], time() + 2592000, '/', '.cerp.be', $secure, true);
+    setcookie('lang', $_SESSION['lang'], time() + 2592000, '/', '', $secure, true);
 }
 if (empty($_SESSION['lang']) && !empty($_COOKIE['lang']) && in_array((string)$_COOKIE['lang'], $allowedLang, true)) {
     $_SESSION['lang'] = (string)$_COOKIE['lang'];
