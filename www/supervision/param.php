@@ -18,6 +18,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     }catch(Throwable $e){echo json_encode(['success'=>false,'error'=>$e->getMessage()]);}
     exit();
     }
+    if($_POST['action']==='save_admin_auth'){
+    $cfgFile='/var/www/common/auth_config.json';
+    $cfg=file_exists($cfgFile)?(json_decode((string)file_get_contents($cfgFile),true)?:[]):[];
+    $rawUsers=json_decode((string)($_POST['local_users']??'[]'),true);
+    $rawLdapAllowed=json_decode((string)($_POST['ldap_allowed']??'[]'),true);
+    if(!is_array($rawLdapAllowed))$rawLdapAllowed=[];
+    $ldapAllowed=array_values(array_filter(array_map(fn($v)=>trim((string)$v),$rawLdapAllowed),fn($v)=>$v!==''));
+    if(!is_array($rawUsers)){echo json_encode(['success'=>false,'error'=>'Format utilisateurs invalide']);exit();}
+    $oldMap=[];
+    if(!empty($cfg['local_admin']['username'])&&!empty($cfg['local_admin']['password_hash'])){$oldMap[(string)$cfg['local_admin']['username']]=(string)$cfg['local_admin']['password_hash'];}
+    foreach(($cfg['local_users']??[]) as $u){if(!empty($u['username'])&&!empty($u['password_hash'])){$oldMap[(string)$u['username']]=(string)$u['password_hash'];}}
+    $localUsers=[];
+    foreach($rawUsers as $u){
+    $uname=trim((string)($u['username']??''));$pwd=(string)($u['password']??'');
+    if($uname==='')continue;
+    $hash=$pwd!==''?password_hash($pwd,PASSWORD_DEFAULT):($oldMap[$uname]??'');
+    if($hash===''){echo json_encode(['success'=>false,'error'=>"Mot de passe requis pour $uname"]);exit();}
+    $localUsers[]=['username'=>$uname,'password_hash'=>$hash];
+    }
+    $first=$localUsers[0]??['username'=>'','password_hash'=>''];
+    $ldapServer=trim((string)($_POST['ldap_server']??''));
+    $ldapDomain=trim((string)($_POST['ldap_domain']??''));
+    $ldapBaseDn=trim((string)($_POST['ldap_base_dn']??''));
+    if($ldapBaseDn===''&&$ldapDomain!==''){$ldapBaseDn='DC='.implode(',DC=',array_filter(explode('.',$ldapDomain)));}
+    $newCfg=['local_admin'=>['enabled'=>!empty($localUsers),'username'=>$first['username'],'password_hash'=>$first['password_hash']],'local_users'=>$localUsers,'ldap'=>['enabled'=>($ldapDomain!==''&&!empty($ldapAllowed)),'server'=>$ldapServer,'port'=>(int)($_POST['ldap_port']??389),'domain'=>$ldapDomain,'base_dn'=>$ldapBaseDn,'user_group'=>$ldapAllowed[0]??'','allowed_users'=>$ldapAllowed]];
+    if(file_put_contents($cfgFile,json_encode($newCfg,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL,LOCK_EX)!==false){echo json_encode(['success'=>true]);}else{echo json_encode(['success'=>false,'error'=>"Erreur d'écriture sur $cfgFile (vérifier chmod 660)"]); }
+    exit();
+    }
     if ($_POST['action'] === 'test_ping') {
     $ip = trim($_POST['ip'] ?? '');
     if (!filter_var($ip, FILTER_VALIDATE_IP)) { echo json_encode(['success' => false, 'error' => 'IP invalide']); exit(); }
@@ -61,10 +89,10 @@ foreach ($rawData as $device) {
     if (!isset($groupedData[$site])) $groupedData[$site] = [];
     $devEntry = ['name' => trim($device['name'] ?? ''), 'ip' => trim($device['ip'] ?? '')];
     if ($type === 'others') {
-	$devEntry['type'] = trim($device['type'] ?? '');
-	if (trim($device['type'] ?? '') === 'snmp') {
-	    $devEntry['snmp_version'] = trim($device['snmp_version'] ?? '1');
-	    $devEntry['community'] = trim($device['community'] ?? 'public');
+        $devEntry['type'] = trim($device['type'] ?? '');
+        if (trim($device['type'] ?? '') === 'snmp') {
+            $devEntry['snmp_version'] = trim($device['snmp_version'] ?? '1');
+            $devEntry['community'] = trim($device['community'] ?? 'public');
             if ($devEntry['snmp_version'] === '3') {
                 $devEntry['username'] = trim($device['username'] ?? '');
                 $ok = $site . '|' . $devEntry['name'] . '|' . $devEntry['ip'];
@@ -72,13 +100,13 @@ foreach ($rawData as $device) {
                     $pwd = (string)($device[$pf] ?? '');
                     if ($pwd !== '' && strlen($pwd) < 8) { echo json_encode(['success' => false, 'error' => 'Mot de passe SNMPv3 : 8 caractères minimum']); exit(); }
                     if ($pwd !== '') { $enc = enc_fernet($pwd); if ($enc === '') { echo json_encode(['success' => false, 'error' => 'Chiffrement SNMP impossible']); exit(); } $devEntry[$pf] = $enc; }
-		    else { $cand = $oldPwd[$ok][$pf] ?? $oldPwd[$site . '|' . $devEntry['name']][$pf] ?? $oldPwd[$site . '|' . $devEntry['ip']][$pf] ?? ''; if ($cand !== '') $devEntry[$pf] = $cand; }
+                    else { $cand = $oldPwd[$ok][$pf] ?? $oldPwd[$site . '|' . $devEntry['name']][$pf] ?? $oldPwd[$site . '|' . $devEntry['ip']][$pf] ?? ''; if ($cand !== '') $devEntry[$pf] = $cand; }
                 }
                 if (!empty($device['auth_protocol'])) $devEntry['auth_protocol'] = trim($device['auth_protocol']);
                 if (!empty($device['priv_protocol'])) $devEntry['priv_protocol'] = trim($device['priv_protocol']);
             }
-	    $devEntry['oid'] = trim($device['oid'] ?? '');
-	}
+            $devEntry['oid'] = trim($device['oid'] ?? '');
+        }
     }
     $groupedData[$site][] = $devEntry;
 }
@@ -411,6 +439,94 @@ const response=await fetch(window.location.href,{method:'POST',body:fd}),data=aw
 if(!data.success)throw new Error(data.error||'Enregistrement impossible');
 alert('Configuration SMTP enregistrée');
 location.reload();
+}catch(e){alert(e.message);}finally{b.disabled=false;}
+});
+})();
+</script>
+<?php
+$authCfgFile='/var/www/common/auth_config.json';
+$authCfg=file_exists($authCfgFile)?(json_decode((string)file_get_contents($authCfgFile),true)?:[]):[];
+$authMode=$authCfg['auth_mode']??(!empty($authCfg['local_admin']['enabled'])?'local':'ldap');
+$localUsers=$authCfg['local_users']??[];
+if(empty($localUsers)&&!empty($authCfg['local_admin']['username'])){$localUsers=[['username'=>$authCfg['local_admin']['username'],'password_hash'=>$authCfg['local_admin']['password_hash']??'']];}
+$ldapCfg=$authCfg['ldap']??[];
+?>
+<div id="view-admin" class="view-section param-view <?= $activeTab === 'admin' ? '' : 'view-hidden' ?>">
+<div class="stat-card">
+<h1>Admin - Accès Supervision</h1>
+<h3>Comptes locaux</h3>
+<table class="table-servers-config" id="tableAdminUsers">
+<thead><tr><th>Utilisateur</th><th>Mot de passe</th><th>Action</th></tr></thead>
+<tbody>
+<?php foreach($localUsers as $lu): ?>
+<tr class="admin-user-row">
+<td><input type="text" class="table-input admin-username" value="<?= htmlspecialchars((string)($lu['username']??''),ENT_QUOTES,'UTF-8') ?>" placeholder="ex: admin"></td>
+<td><input type="password" class="table-input admin-password" placeholder="•••••••• (inchangé)"></td>
+<td class="text-center"><button type="button" class="btn-trash" onclick="this.closest('tr').remove()">🗑️</button></td>
+</tr>
+<?php endforeach; ?>
+</tbody>
+</table>
+<button type="button" id="btnAddAdminUser" class="btn btn-blue">+ Ajouter un compte local</button>
+<hr class="section-divider">
+<h3>Paramètres Active Directory / LDAP</h3>
+<div class="modal-section"><label>Domaine AD</label><input id="adminLdapDomain" class="field-input" value="<?= htmlspecialchars((string)($ldapCfg['domain']??''),ENT_QUOTES,'UTF-8') ?>" placeholder="ex: exemple.local"></div>
+<div class="modal-section"><label>Port</label><input id="adminLdapPort" type="number" min="1" max="65535" class="field-input" value="<?= (int)($ldapCfg['port']??389) ?>"></div>
+<?php $ldapAllowed=$ldapCfg['allowed_users']??(!empty($ldapCfg['user_group'])?[$ldapCfg['user_group']]:[]); ?>
+<h3>Utilisateurs / Groupes AD autorisés</h3>
+<table class="table-servers-config" id="tableLdapAllowed">
+<thead><tr><th>Utilisateur ou Groupe AD</th><th>Action</th></tr></thead>
+<tbody>
+<?php foreach($ldapAllowed as $la): ?>
+<tr class="ldap-allowed-row">
+<td><input type="text" class="table-input ldap-allowed-input" value="<?= htmlspecialchars((string)$la,ENT_QUOTES,'UTF-8') ?>" placeholder="ex: GG_Supervision ou jdupont"></td>
+<td class="text-center"><button type="button" class="btn-trash" onclick="this.closest('tr').remove()">🗑️</button></td>
+</tr>
+<?php endforeach; ?>
+</tbody>
+</table>
+<button type="button" id="btnAddLdapAllowed" class="btn btn-blue">+ Ajouter un utilisateur / groupe AD</button>
+<hr class="section-divider">
+<button id="btnSaveAdminAuth" type="button" class="btn btn-red">Enregistrer</button>
+</div>
+</div>
+<script>
+(()=>{
+const sidebar=document.querySelector('#sidebar .sidebar-servers-container');
+if(sidebar){const b=document.createElement('button');b.type='button';b.className='btn btn-blue all-disks-link param-nav-btn';b.dataset.param='admin';b.textContent='Admin';sidebar.appendChild(b);}
+document.getElementById('btnAddAdminUser').addEventListener('click',()=>{
+const tr=document.createElement('tr');tr.className='admin-user-row';
+tr.innerHTML='<td><input type="text" class="table-input admin-username" placeholder="ex: admin2"></td><td><input type="password" class="table-input admin-password" placeholder="Mot de passe"></td><td class="text-center"><button type="button" class="btn-trash" onclick="this.closest(\'tr\').remove()">🗑️</button></td>';
+document.querySelector('#tableAdminUsers tbody').appendChild(tr);
+});
+document.getElementById('btnAddLdapAllowed').addEventListener('click',()=>{
+const tr=document.createElement('tr');tr.className='ldap-allowed-row';
+tr.innerHTML='<td><input type="text" class="table-input ldap-allowed-input" placeholder="ex: GG_Supervision ou jdupont"></td><td class="text-center"><button type="button" class="btn-trash" onclick="this.closest(\'tr\').remove()">🗑️</button></td>';
+document.querySelector('#tableLdapAllowed tbody').appendChild(tr);
+});
+document.getElementById('btnSaveAdminAuth').addEventListener('click',async()=>{
+const b=document.getElementById('btnSaveAdminAuth'),fd=new FormData(),users=[],ldapAllowed=[];
+document.querySelectorAll('#tableAdminUsers tbody tr').forEach(tr=>{
+const u=tr.querySelector('.admin-username').value.trim(),p=tr.querySelector('.admin-password').value;
+if(u!=='')users.push({username:u,password:p});
+});
+document.querySelectorAll('#tableLdapAllowed tbody tr').forEach(tr=>{
+const v=tr.querySelector('.ldap-allowed-input').value.trim();
+if(v!=='')ldapAllowed.push(v);
+});
+fd.append('action','save_admin_auth');
+fd.append('csrf_token',document.querySelector('meta[name="csrf-token"]').content);
+fd.append('local_users',JSON.stringify(users));
+fd.append('ldap_allowed',JSON.stringify(ldapAllowed));
+fd.append('ldap_server',document.getElementById('adminLdapServer')?.value||'');
+fd.append('ldap_port',document.getElementById('adminLdapPort')?.value||'389');
+fd.append('ldap_domain',document.getElementById('adminLdapDomain')?.value||'');
+fd.append('ldap_base_dn',document.getElementById('adminLdapBaseDn')?.value||'');
+b.disabled=true;
+try{
+const r=await fetch(window.location.href,{method:'POST',body:fd}),d=await r.json();
+if(!d.success)throw new Error(d.error||'Enregistrement impossible');
+alert('Accès enregistrés');location.reload();
 }catch(e){alert(e.message);}finally{b.disabled=false;}
 });
 })();

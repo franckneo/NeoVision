@@ -3,15 +3,21 @@ function ldapLogin(string $username, string $password): bool {
     if ($username === '' || $password === '') { return false; }
     $cfgFile = '/var/www/common/auth_config.json';
     $cfg = file_exists($cfgFile) ? json_decode((string)file_get_contents($cfgFile), true) : [];
-    if (!empty($cfg['local_admin']['enabled'])) {
-        return hash_equals((string)($cfg['local_admin']['username'] ?? ''), $username) && password_verify($password, (string)($cfg['local_admin']['password_hash'] ?? ''));
+    $localUsers = is_array($cfg['local_users'] ?? null) ? $cfg['local_users'] : [];
+    if (empty($localUsers) && !empty($cfg['local_admin']['enabled'])) { $localUsers = [$cfg['local_admin']]; }
+    foreach ($localUsers as $u) {
+        if (hash_equals((string)($u['username'] ?? ''), $username) && password_verify($password, (string)($u['password_hash'] ?? ''))) { return true; }
     }
-    $ldap_domain = (string)($cfg['ldap']['domain'] ?? 'domain.local');
-    $ldap_user_group = (string)($cfg['ldap']['user_group'] ?? '');
-    $ldap_dn = (string)($cfg['ldap']['base_dn'] ?? '');
-    $ldap_server = (string)($cfg['ldap']['server'] ?? '');
-    $ldap_port = (int)($cfg['ldap']['port'] ?? 389);
-    if ($ldap_domain === '' || $ldap_dn === '') { return false; }
+    $ldap = $cfg['ldap'] ?? [];
+    if (empty($ldap['enabled']) && empty($ldap['domain'])) { return false; }
+    $ldap_domain = trim((string)($ldap['domain'] ?? ''));
+    if ($ldap_domain === '') { return false; }
+    $ldap_dn = trim((string)($ldap['base_dn'] ?? ''));
+    if ($ldap_dn === '') { $ldap_dn = implode(',', array_map(fn($p) => 'DC=' . $p, explode('.', $ldap_domain))); }
+    $ldap_server = trim((string)($ldap['server'] ?? ''));
+    $ldap_port = (int)($ldap['port'] ?? 389);
+    $allowed = is_array($ldap['allowed_users'] ?? null) ? $ldap['allowed_users'] : [];
+    if (empty($allowed) && !empty($ldap['user_group'])) { $allowed = [(string)$ldap['user_group']]; }
     $targets = [];
     if ($ldap_server !== '') {
         $targets[] = ['host' => $ldap_server, 'port' => $ldap_port > 0 ? $ldap_port : 389];
@@ -35,13 +41,32 @@ function ldapLogin(string $username, string $password): bool {
             ldap_close($conn);
             continue;
         }
-        if ($ldap_user_group === '') { ldap_close($conn); return true; }
+        if (empty($allowed)) { ldap_close($conn); return true; }
         $safe_user = ldap_escape($username, '', LDAP_ESCAPE_FILTER);
-        $safe_group = ldap_escape($ldap_user_group, '', LDAP_ESCAPE_FILTER);
-        $search = @ldap_search($conn, $ldap_dn, '(&(sAMAccountName=' . $safe_user . ')(memberOf:1.2.840.113556.1.4.1941:=' . $safe_group . '))');
-        $entries = $search ? @ldap_get_entries($conn, $search) : false;
+        foreach ($allowed as $entry) {
+            $entry = trim((string)$entry);
+            if ($entry === '') { continue; }
+            if (strcasecmp($entry, $username) === 0) { ldap_close($conn); return true; }
+            if (str_contains($entry, '=')) {
+                $groupDn = preg_match('/,?\s*DC=/i', $entry) ? $entry : $entry . ',' . $ldap_dn;
+                $safe_group = ldap_escape($groupDn, '', LDAP_ESCAPE_FILTER);
+                $search = @ldap_search($conn, $ldap_dn, '(&(sAMAccountName=' . $safe_user . ')(memberOf:1.2.840.113556.1.4.1941:=' . $safe_group . '))');
+                $entries = $search ? @ldap_get_entries($conn, $search) : false;
+                if (is_array($entries) && ($entries['count'] ?? 0) > 0) { ldap_close($conn); return true; }
+            } else {
+                $safe_entry = ldap_escape($entry, '', LDAP_ESCAPE_FILTER);
+                $gSearch = @ldap_search($conn, $ldap_dn, '(&(objectClass=group)(sAMAccountName=' . $safe_entry . '))', ['distinguishedname']);
+                $gEntries = $gSearch ? @ldap_get_entries($conn, $gSearch) : false;
+                if (is_array($gEntries) && ($gEntries['count'] ?? 0) > 0 && !empty($gEntries[0]['distinguishedname'][0])) {
+                    $safe_group = ldap_escape($gEntries[0]['distinguishedname'][0], '', LDAP_ESCAPE_FILTER);
+                    $search = @ldap_search($conn, $ldap_dn, '(&(sAMAccountName=' . $safe_user . ')(memberOf:1.2.840.113556.1.4.1941:=' . $safe_group . '))');
+                    $entries = $search ? @ldap_get_entries($conn, $search) : false;
+                    if (is_array($entries) && ($entries['count'] ?? 0) > 0) { ldap_close($conn); return true; }
+                }
+            }
+        }
         ldap_close($conn);
-        return is_array($entries) && ($entries['count'] ?? 0) > 0;
+        return false;
     }
     return false;
 }
