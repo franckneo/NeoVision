@@ -13,7 +13,7 @@ ssh-test)
     /usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
         -o ConnectTimeout=6 "$ruser@$ip" 'echo OK'
     ;;
-ssh-copy) IFS= read -r ip || exit 1; IFS= read -r ruser || exit 1; IFS= read -r pass || exit 1; [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "bad ip" >&2; exit 65; }; [[ "$ruser" =~ ^[A-Za-z_][A-Za-z0-9._-]{0,31}$ ]] || { echo "bad user" >&2; exit 65; }; /usr/bin/ssh-keygen -f /home/neovision/.ssh/known_hosts -R "$ip" >/dev/null 2>&1 || true; printf '%s\n' "$pass" | /usr/bin/sshpass -f /dev/stdin /usr/bin/ssh-copy-id -i /home/neovision/.ssh/id_ed25519.pub -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$ruser@$ip";;
+ssh-copy) IFS= read -r ip || exit 1; IFS= read -r ruser || exit 1; IFS= read -r pass || exit 1; [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "bad ip" >&2; exit 65; }; [[ "$ruser" =~ ^[A-Za-z_][A-Za-z0-9._-]{0,31}$ ]] || { echo "bad user" >&2; exit 65; }; /usr/bin/ssh-keygen -f /var/lib/neovision/.ssh/known_hosts -R "$ip" >/dev/null 2>&1 || true; printf '%s\n' "$pass" | /usr/bin/sshpass -f /dev/stdin /usr/bin/ssh-copy-id -i /var/lib/neovision/.ssh/id_ed25519.pub -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$ruser@$ip";;
 wol) IFS= read -r alias || exit 1; IFS= read -r mac || exit 1; [[ "$alias" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad alias" >&2; exit 65; }; [[ "$mac" =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]] || { echo "bad mac" >&2; exit 65; }; /usr/bin/ssh -F /etc/cerpvision/ssh_config -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$alias" /usr/bin/wakeonlan "$mac";;
 *) echo "bad mode" >&2; exit 64;;
 esac
