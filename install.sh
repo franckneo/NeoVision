@@ -232,6 +232,7 @@ echo json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THRO
 PHP
 unset LOCAL_HASH LDAP_DOMAIN LDAP_USER_GROUP ENABLE_LDAP
 log_step 10 "Configuration du VirtualHost Apache"
+grep -qxF "TLS_REQCERT never" /etc/ldap/ldap.conf || echo "TLS_REQCERT never" >> /etc/ldap/ldap.conf
 if [ -f "${SCRIPT_DIR}/etc-apache2/sites-available/supervision.conf" ]; then
     cp "${SCRIPT_DIR}/etc-apache2/sites-available/supervision.conf" "${APACHE_CONF}"
 elif [ -f "${SCRIPT_DIR}/apache/supervision.conf" ]; then
