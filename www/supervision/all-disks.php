@@ -1,30 +1,29 @@
 <?php
 require_once '/var/www/common/init.php';
 if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) { header("Location:index.php"); exit(); }
-$LANG = $LANG ?? [];
 ?>
 <!DOCTYPE html>
 <html lang="<?= htmlspecialchars($currentLang ?? 'fr') ?>">
 <head>
     <meta charset="UTF-8">
     <title><?= __('all_disks_title', 'Utilisation des disques - Tous les serveurs') ?></title>
-    <link rel="icon" href="favicon.ico" type="image/x-icon">
+    <link rel="icon" href="pics/favicon.ico" type="image/x-icon">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
-    <link rel="stylesheet" href="/assets/style.css?v=3">
+    <link rel="stylesheet" href="/assets/style.css?v=<?= @filemtime('/var/www/assets/style.css') ?>">
     <script>
-    const I18N = <?= json_encode($LANG, JSON_UNESCAPED_UNICODE) ?>;
+    const I18N = <?= json_encode($LANG, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     function t(k, fallback) { return I18N[k] || fallback || k; }
     </script>
 </head>
-<body class="all-disks <?= !empty($isDark) ? 'dark-mode' : '' ?>">
+<body class="all-disks <?= (!empty($_COOKIE['darkMode']) && $_COOKIE['darkMode'] === 'enabled') ? 'dark-mode' : '' ?>">
 <div class="header">
     <h1><?= __('all_disks_title', 'Utilisation des disques - Tous les serveurs') ?></h1>
     <div class="header-buttons">
         <a href="dashboard.php" class="btn btn-gray"><?= __('btn_back_home', 'Retour à l\'accueil') ?></a>
         <a href="history.php" class="btn btn-gray"><?= __('btn_history', 'Historique') ?></a>
         <a href="mailing.php" class="btn btn-blue">✉️</a>
-        <button id="toggleDarkMode" class="btn btn-gray"><?= __('btn_darkmode', 'Mode 🌙') ?></button>
+        <button id="toggleDarkMode" class="btn btn-gray"><?= __('btn_dark_mode', 'Mode 🌙') ?></button>
         <a href="logout.php" class="btn btn-red"><?= __('btn_logout', 'Se déconnecter') ?></a>
     </div>
 </div>
@@ -34,19 +33,19 @@ $LANG = $LANG ?? [];
 <script src="/assets/darkmode.js"></script>
 <script>
 document.addEventListener("DOMContentLoaded", () => {
-    let allDisksChartInstance = null;
-    async function fetchAllDisksData() {
-        try {
-            const serversResponse = await fetch('/api/data/servers.json');
-            if (!serversResponse.ok) throw new Error('Impossible de charger servers.json');
-	    const raw = await serversResponse.json();
-	    const servers = Array.isArray(raw) ? raw : (raw.servers || []);
-	    const antiCache = `?v=${Date.now()}`;
-            const promises = servers.map(server => fetch(`/api/data/${server.name}_disks.json${antiCache}`).then(r => r.ok ? r.json() : []));
-            const allDisksData = await Promise.all(promises);
-            return { servers, allDisksData };
-        } catch (e) { console.error("Erreur chargement données :", e); return { servers: [], allDisksData: [] }; }
-    }
+let allDisksChartInstance = null;
+async function fetchAllDisksData() {
+    try {
+        const antiCache = `&v=${Date.now()}`;
+        const serversResponse = await fetch(`/api/data/servers.json?file=servers.json${antiCache}`);
+        if (!serversResponse.ok) throw new Error('Impossible de charger servers.json');
+        const raw = await serversResponse.json();
+        const servers = Array.isArray(raw) ? raw : (raw.servers || []);
+        const promises = servers.map(server => fetch(`/api/data/${encodeURIComponent(server.name)}_disks.json?file=${encodeURIComponent(server.name + '_disks.json')}${antiCache}`).then(r => r.ok ? r.json() : []));
+        const allDisksData = await Promise.all(promises);
+        return { servers, allDisksData };
+    } catch (e) { console.error("Erreur chargement données :", e); return { servers: [], allDisksData: [] }; }
+}
     function createAllDisksChart(servers, allDisksData) {
         if (allDisksChartInstance) allDisksChartInstance.destroy();
         const datasets = [];

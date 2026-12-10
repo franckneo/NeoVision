@@ -1,13 +1,6 @@
 <?php
-ini_set('display_errors', 1);
-error_reporting(E_ALL);
 require_once '/var/www/common/init.php';
 if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) { header("Location: index.php"); exit(); }
-$currentLang = $_SESSION['lang'] ?? 'fr';
-$serversFile = "/opt/supervision/data/servers.json";
-$configFile = "/opt/supervision/data/alert_config.json";
-$netConfigFile = "/opt/supervision/data/network_alert_config.json";
-$channelsFile = "/opt/supervision/data/notification_channels.json";
 $serversFile = "/opt/supervision/data/servers.json";
 $configFile = "/opt/supervision/data/alert_config.json";
 $netConfigFile = "/opt/supervision/data/network_alert_config.json";
@@ -25,8 +18,10 @@ foreach ($rawList as $k => $srv) {
 $config = json_decode(@file_get_contents($configFile), true) ?: [];
 $netConfig = json_decode(@file_get_contents($netConfigFile), true) ?: [];
 $userChannels = json_decode(@file_get_contents($channelsFile), true) ?: [];
-$as400ConfigFile = '/opt/supervision/data/as400_alert_config.json';
+$as400ConfigFile = '/opt/supervision/snmp/as400_alert_config.json';
 $as400Config = json_decode(@file_get_contents($as400ConfigFile), true) ?: [];
+$snmpConfigFile = '/opt/supervision/snmp/snmp_alert_config.json';
+$snmpConfig = json_decode(@file_get_contents($snmpConfigFile), true) ?: [];
 $netCategories = ['switchs' => 'tab-switchs', 'aps' => 'tab-aps', 'others' => 'tab-others'];
 function notif_h($value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 function getDiskDisplayName($diskName) {
@@ -34,18 +29,7 @@ function getDiskDisplayName($diskName) {
     return (strlen($diskName) > 20) ? basename($diskName) : $diskName;
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (isset($_POST['global_settings'])) {
-        $config['reminder_interval'] = max(0, (int)($_POST['reminder_interval_servers'] ?? 0));
-        $netConfig['reminder_interval_switchs'] = max(0, (int)($_POST['reminder_interval_switchs'] ?? 0));
-        $netConfig['reminder_interval_aps'] = max(0, (int)($_POST['reminder_interval_aps'] ?? 0));
-        $netConfig['reminder_interval_others'] = max(0, (int)($_POST['reminder_interval_others'] ?? 0));
-        $as400Config['reminder_interval'] = max(0, (int)($_POST['reminder_interval_as400'] ?? 0));
-        file_put_contents($configFile, json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-        file_put_contents($netConfigFile, json_encode($netConfig, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-        file_put_contents('/opt/supervision/data/as400_alert_config.json', json_encode($as400Config, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-        header('Location: mailing.php');
-        exit();
-    }
+    check_csrf();
     $action = (string)($_POST['action'] ?? '');
     if ($action === 'save_channels') {
         $channelsData = $_POST['channels'] ?? [];
@@ -93,7 +77,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $emailsRaw = is_array($levelData) ? (string)($levelData['emails'] ?? '') : '';
             $as400Data[(string)$level] = ['enabled' => is_array($levelData) && isset($levelData['enabled']), 'emails' => array_values(array_filter(array_map('trim', explode(',', $emailsRaw)), static fn($v) => $v !== ''))];
         }
-        file_put_contents('/opt/supervision/data/as400_alert_config.json', json_encode($as400Data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+        file_put_contents($as400ConfigFile, json_encode($as400Data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+    }
+    if (isset($_POST['snmp']) && is_array($_POST['snmp'])) {
+        $snmpData = [];
+        if (isset($snmpConfig['reminder_interval'])) $snmpData['reminder_interval'] = (int)$snmpConfig['reminder_interval'];
+        foreach (range(0, 7) as $level) {
+            $levelData = $_POST['snmp'][$level] ?? [];
+            $emailsRaw = is_array($levelData) ? (string)($levelData['emails'] ?? '') : '';
+            $snmpData[(string)$level] = ['enabled' => is_array($levelData) && isset($levelData['enabled']), 'emails' => array_values(array_filter(array_map('trim', explode(',', $emailsRaw)), static fn($v) => $v !== ''))];
+        }
+        file_put_contents($snmpConfigFile, json_encode($snmpData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
     }
     if (isset($_POST['global_settings'])) {
         $config['reminder_interval'] = max(0, (int)($_POST['reminder_interval_servers'] ?? $_POST['reminder_interval'] ?? 0));
@@ -105,10 +99,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $netConfig['reminder_intervals']['aps']     = max(0, (int)($_POST['reminder_interval_aps'] ?? 0));
         $netConfig['reminder_intervals']['others']  = max(0, (int)($_POST['reminder_interval_others'] ?? 0));
         file_put_contents($netConfigFile, json_encode($netConfig, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-        $as400ConfigFile = '/opt/supervision/data/as400_alert_config.json';
         $as400Raw = json_decode(@file_get_contents($as400ConfigFile), true) ?: [];
         $as400Raw['reminder_interval'] = max(0, (int)($_POST['reminder_interval_as400'] ?? 0));
         file_put_contents($as400ConfigFile, json_encode($as400Raw, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+        $snmpRaw = json_decode(@file_get_contents($snmpConfigFile), true) ?: [];
+        $snmpRaw['reminder_interval'] = max(0, (int)($_POST['reminder_interval_snmp'] ?? 0));
+        file_put_contents($snmpConfigFile, json_encode($snmpRaw, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
         header('Location: mailing.php');
         exit();
     }
@@ -122,8 +118,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $emailsRaw = (string)($data['emails'] ?? '');
             $config[$name]['max_loss'] = max(0, min(100, (int)($data['max_loss'] ?? 0)));
             $config[$name]['emails'] = array_values(array_filter(array_map('trim', explode(',', $emailsRaw)), static fn($v) => $v !== ''));
-            $config[$name]['time_start'] = preg_match('/^\d{2}:\d{2}$/', (string)($data['start'] ?? '')) ? $data['start'] : '08:00';
-            $config[$name]['time_end'] = preg_match('/^\d{2}:\d{2}$/', (string)($data['end'] ?? '')) ? $data['end'] : '20:00';
+            $config[$name]['time_start'] = is_string($data['start'] ?? null) && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $data['start']) ? $data['start'] : '08:00';
+            $config[$name]['time_end'] = is_string($data['end'] ?? null) && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $data['end']) ? $data['end'] : '20:00';
             if (isset($data['interval'])) {
                 $val = trim((string)$data['interval']);
                 if ($val === '') {
@@ -179,8 +175,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!isset($netConfig[$type][$devName]) || !is_array($netConfig[$type][$devName])) $netConfig[$type][$devName] = [];
                 $netConfig[$type][$devName]['emails'] = $emailsArr;
                 $netConfig[$type][$devName]['enabled'] = $netConfig[$type][$devName]['enabled'] ?? true;
-                $netConfig[$type][$devName]['time_start'] = $data['start'] ?? '08:00';
-                $netConfig[$type][$devName]['time_end'] = $data['end'] ?? '20:00';
+                $netConfig[$type][$devName]['time_start'] = is_string($data['start'] ?? null) && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $data['start']) ? $data['start'] : '08:00';
+                $netConfig[$type][$devName]['time_end'] = is_string($data['end'] ?? null) && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $data['end']) ? $data['end'] : '20:00';
                 $netConfig[$type][$devName]['ping_enabled'] = isset($data['ping']);
                 $netConfig[$type][$devName]['max_loss'] = max(0, min(100, (int)($data['max_loss'] ?? 0)));
 		if ($type === 'others') {
@@ -225,8 +221,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Location: mailing.php');
     exit();
 }
-$as400ConfigFile = '/opt/supervision/data/as400_alert_config.json';
-$as400Config = json_decode(@file_get_contents($as400ConfigFile), true) ?: [];
 $allEmailsFound = [];
 foreach ($config as $serverConfig) {
     if (!is_array($serverConfig)) continue;
@@ -252,6 +246,13 @@ foreach ($as400Config as $levelConfig) {
         if ($email !== '') $allEmailsFound[] = $email;
     }
 }
+foreach ($snmpConfig as $levelConfig) {
+    if (!is_array($levelConfig)) continue;
+    foreach (($levelConfig['emails'] ?? []) as $email) {
+        $email = trim((string)$email);
+        if ($email !== '') $allEmailsFound[] = $email;
+    }
+}
 $allEmailsFound = array_values(array_unique($allEmailsFound));
 sort($allEmailsFound);
 ?>
@@ -260,7 +261,9 @@ sort($allEmailsFound);
 <head>
 <meta charset="UTF-8">
 <title><?= __('mailing_page_title', 'Configuration Alertes') ?></title>
-<link rel="stylesheet" href="/assets/style.css?v=5">
+<meta name="csrf-token" content="<?= notif_h($_SESSION['csrf_token'] ?? '') ?>">
+<link rel="icon" href="pics/favicon.ico" type="image/x-icon">
+<link rel="stylesheet" href="/assets/style.css?v=<?= @filemtime('/var/www/assets/style.css') ?>">
 </head>
 <body class="mailing-page <?= (!empty($_COOKIE['darkMode']) && $_COOKIE['darkMode'] === 'enabled') ? 'dark-mode' : '' ?>">
 <div class="header">
@@ -278,7 +281,8 @@ sort($allEmailsFound);
     <button class="tab-btn" onclick="switchTab('tab-switchs')"><?= __('tab_switches', 'Switchs') ?></button>
     <button class="tab-btn" onclick="switchTab('tab-aps')"><?= __('tab_aps', 'Bornes Wi-Fi') ?></button>
     <button class="tab-btn" onclick="switchTab('tab-others')"><?= __('tab_others', 'Autres') ?></button>
-    <button class="tab-btn" onclick="switchTab('tab-as400')">AS400</button></div>
+    <button class="tab-btn" onclick="switchTab('tab-as400')">AS400</button>
+    <button class="tab-btn" onclick="switchTab('tab-snmp')">SNMP</button></div>
     <button type="button" class="btn btn-blue" onclick="openModal('modal_channels')"><?= __('btn_notif_channels', '🔔 Type de notif') ?></button>
 </div>
 <div class="search-container">
@@ -290,11 +294,12 @@ sort($allEmailsFound);
     <button type="button" class="btn btn-gray btn-settings-right" onclick="openModal('modal_server_settings')" title="Paramètres">⚙</button>
 </div>
 <form id="alertForm" method="post" action="mailing.php">
+<input type="hidden" name="csrf_token" value="<?= notif_h($_SESSION['csrf_token'] ?? '') ?>">
 <div id="tab-servers" class="tab-content active">
 <table>
 <thead>
 <tr>
-    <th><?= __('col_server', 'Serveur') ?></th></th><th><?= __('col_ip', 'IP') ?><th><?= __('col_type', 'Type') ?></th><th><?= __('col_alerts_enabled', 'Alertes Activées') ?></th><th><?= __('col_notification', 'Notification') ?></th><th><?= __('col_time_range', 'Plage Horaire') ?></th><th class="text-center"><?= __('col_notifications_toggle', 'Notifications') ?></th>
+    <th><?= __('col_server', 'Serveur') ?></th><th><?= __('col_ip', 'IP') ?></th><th><?= __('col_type', 'Type') ?></th><th><?= __('col_alerts_enabled', 'Alertes Activées') ?></th><th><?= __('col_notification', 'Notification') ?></th><th><?= __('col_time_range', 'Plage Horaire') ?></th><th class="text-center"><?= __('col_notifications_toggle', 'Notifications') ?></th>
 </tr>
 </thead>
 <tbody>
@@ -337,7 +342,7 @@ sort($allEmailsFound);
         if (($userChannels[$email]['channel'] ?? 'email') === 'push') $pushEmails[] = $email; else $mailEmails[] = $email;
     }
 ?>
-    <tr class="clickable-row" onclick="openModal('modal_<?=$name?>')">
+    <tr class="clickable-row" data-modal="modal_<?=notif_h($name)?>" onclick="openModal(this.dataset.modal)">
         <td><strong><?= htmlspecialchars($name) ?></strong></td>
         <td><?= htmlspecialchars($serverIp) ?></td>
         <td><?= htmlspecialchars($sType) ?></td>
@@ -359,19 +364,19 @@ sort($allEmailsFound);
             </label>
         </td>
     </tr>
-    <div id="modal_<?=$name?>" class="modal-overlay">
+    <div id="modal_<?=notif_h($name)?>" class="modal-overlay">
         <div class="modal-container" onclick="event.stopPropagation();">
             <div class="modal-header">
                 <h2><?= __('modal_config_title', 'Configuration :') ?> <?=htmlspecialchars($name)?> (<?=strtoupper($sType)?>)</h2>
-                <button type="button" class="btn btn-gray" onclick="closeModal('modal_<?=$name?>')"><?= __('btn_close', 'Fermer') ?></button>
+		<button type="button" class="btn btn-gray" onclick="closeModal(this.closest('.modal-overlay').id)"><?= __('btn_close', 'Fermer') ?></button>
             </div>
             <div class="form-section section-top">
                 <h3><?= __('section_notif_schedules', 'Notification & Horaires') ?></h3>
                 <div><label class="label-bold"><?= __('lbl_emails_csv', 'Emails (séparés par virgule)') ?></label><input type="text" class="input-full" name="servers[<?=notif_h($name)?>][emails]" value="<?=htmlspecialchars(implode(", ", $c['emails'] ?? []))?>"></div>
                 <div class="time-row">
-                    <div class="time-field"><label><?= __('lbl_start_time', 'Heure de début') ?></label><input type="time" lang="<?= htmlspecialchars($currentLang) ?>" name="servers[<?=notif_h($name)?>][start]" value="<?=$c['time_start'] ?? '08:00'?>"></div>
-                    <div class="time-field"><label><?= __('lbl_end_time', 'Heure de fin') ?></label><input type="time" lang="<?= htmlspecialchars($currentLang) ?>" name="servers[<?=notif_h($name)?>][end]" value="<?=$c['time_end'] ?? '20:00'?>"></div>
-		    <div>
+                    <div class="time-field"><label><?= __('lbl_start_time', 'Heure de début') ?></label><input type="time" lang="<?= htmlspecialchars($currentLang) ?>" name="servers[<?=notif_h($name)?>][start]" value="<?=htmlspecialchars((string)($c['time_start'] ?? '08:00'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?>"></div>
+                    <div class="time-field"><label><?= __('lbl_end_time', 'Heure de fin') ?></label><input type="time" lang="<?= htmlspecialchars($currentLang) ?>" name="servers[<?=notif_h($name)?>][end]" value="<?=htmlspecialchars((string)($c['time_end'] ?? '20:00'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?>"></div>
+            <div>
 			<label class="label-bold"><?= __('lbl_reminder_interval', 'Intervalle de rappel (min)') ?></label>
 		        <input type="number" min="0" class="input-full" name="servers[<?=notif_h($name)?>][interval]" value="<?=htmlspecialchars((string)($c['interval'] ?? ''))?>" placeholder="Défaut global : <?=(int)($config['reminder_interval'] ?? 0)?> min">
 		</div>
@@ -559,8 +564,8 @@ sort($allEmailsFound);
                 <h3><?= __('section_notif_schedules', 'Notification & Horaires') ?></h3>
                 <div><label class="label-bold"><?= __('lbl_emails_csv', 'Emails (séparés par virgule)') ?></label><input type="text" class="input-full" name="net[<?=$type?>][<?=$escapedDevName?>][emails]" value="<?=htmlspecialchars(implode(", ", $deviceEmails))?>"></div>
                 <div class="time-row">
-                    <div class="time-field"><label><?= __('lbl_start_time', 'Heure de début') ?></label><input type="time" lang="<?= htmlspecialchars($currentLang) ?>" name="net[<?=$type?>][<?=$escapedDevName?>][start]" value="<?=$nc['time_start'] ?? '08:00'?>"></div>
-                    <div class="time-field"><label><?= __('lbl_end_time', 'Heure de fin') ?></label><input type="time" lang="<?= htmlspecialchars($currentLang) ?>" name="net[<?=$type?>][<?=$escapedDevName?>][end]" value="<?=$nc['time_end'] ?? '20:00'?>"></div>
+                    <div class="time-field"><label><?= __('lbl_start_time', 'Heure de début') ?></label><input type="time" lang="<?= htmlspecialchars($currentLang) ?>" name="net[<?=$type?>][<?=$escapedDevName?>][start]" value="<?=htmlspecialchars((string)($nc['time_start'] ?? '08:00'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?>"></div>
+                    <div class="time-field"><label><?= __('lbl_end_time', 'Heure de fin') ?></label><input type="time" lang="<?= htmlspecialchars($currentLang) ?>" name="net[<?=$type?>][<?=$escapedDevName?>][end]" value="<?=htmlspecialchars((string)($nc['time_end'] ?? '20:00'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?>"></div>
                 </div>
             </div>
             <div class="form-section">
@@ -610,11 +615,24 @@ sort($allEmailsFound);
 <button type="submit" class="btn btn-blue">Enregistrer</button>
 </div>
 </div>
+<div id="tab-snmp" class="tab-content">
+<div class="form-section">
+<h3>Alertes Syslog / Traps SNMP</h3>
+<p>Les niveaux sont cumulatifs : activer un niveau active aussi les niveaux plus graves.</p>
+<?php foreach (range(0, 7) as $level): $levelConfig = $snmpConfig[(string)$level] ?? []; ?>
+<div class="as400-level-row">
+<label><input type="checkbox" name="snmp[<?=$level?>][enabled]" value="1" <?=!empty($levelConfig['enabled'])?'checked':''?>> Niveau <?=$level?> - <?=notif_h($levelNames[$level])?></label>
+<input type="text" class="input-full" name="snmp[<?=$level?>][emails]" value="<?=notif_h(implode(', ', (array)($levelConfig['emails'] ?? [])))?>" placeholder="Emails ou noms, séparés par des virgules">
+</div>
+<?php endforeach; ?>
+<button type="submit" class="btn btn-blue">Enregistrer</button>
+</div>
+</div>
 </form>
 <div id="modal_channels" class="modal-overlay">
     <div class="modal-container modal-channels-container" onclick="event.stopPropagation();">
         <form method="POST" action="mailing.php">
-            <input type="hidden" name="csrf_token" value="<?=notif_h($csrfToken ?? '')?>">
+	    <input type="hidden" name="csrf_token" value="<?=notif_h($_SESSION['csrf_token'] ?? '')?>">
             <input type="hidden" name="action" value="save_channels">
             <div class="modal-header">
                 <h2><?= __('modal_channels_title', 'Gestion des Canaux de Notification') ?></h2>
@@ -671,6 +689,7 @@ sort($allEmailsFound);
 <div id="modal_server_settings" class="modal-overlay">
     <div class="modal-container" onclick="event.stopPropagation();">
         <form method="POST" action="mailing.php">
+	<input type="hidden" name="csrf_token" value="<?= notif_h($_SESSION['csrf_token'] ?? '') ?>">
             <input type="hidden" name="global_settings" value="1">
             <div class="modal-header">
                 <h2><?= __('modal_server_settings_title', 'Paramètres des rappels d\'alertes') ?></h2>
@@ -697,13 +716,17 @@ sort($allEmailsFound);
                     <label>📋 AS400 (Syslog) :</label>
                     <div class="reminder-input-group"><input type="number" min="0" name="reminder_interval_as400" value="<?= (int)($as400Config['reminder_interval'] ?? $config['reminder_interval'] ?? 0) ?>"><span>min</span></div>
                 </div>
+                <div class="reminder-row">
+                    <label>📡 SNMP (Syslog / Traps) :</label>
+                    <div class="reminder-input-group"><input type="number" min="0" name="reminder_interval_snmp" value="<?= (int)($snmpConfig['reminder_interval'] ?? $config['reminder_interval'] ?? 0) ?>"><span>min</span></div>
+                </div>
             </div>
             <div class="modal-footer"><button type="submit" class="btn btn-blue"><?= __('btn_save', 'Enregistrer') ?></button></div>
         </form>
     </div>
 </div>
 <script src="/assets/darkmode.js"></script>
-<script>const MAILING_I18N={resultsSuffix:<?=json_encode(__('lbl_results_suffix','résultat(s)'))?>,errorToggleGlobal:<?=json_encode(__('err_toggle_global_failed','Erreur lors de la mise à jour du statut global.'))?>};</script>
+<script>const MAILING_I18N={resultsSuffix:<?=json_encode(__('lbl_results_suffix','résultat(s)'),JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>,errorToggleGlobal:<?=json_encode(__('err_toggle_global_failed','Erreur lors de la mise à jour du statut global.'),JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>};</script>
 <script src="/assets/js/mailing.js"></script>
 </body>
 </html>

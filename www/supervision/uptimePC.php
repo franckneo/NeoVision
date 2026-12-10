@@ -24,11 +24,12 @@ $uptimeI18n = [
 <html lang="<?= htmlspecialchars($currentLang, ENT_QUOTES, 'UTF-8') ?>">
 <head>
     <meta charset="UTF-8">
+    <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES) ?>">
     <title><?= __('uptimepc_page_title', 'Status des postes') ?></title>
-    <link rel="icon" href="favicon.ico" type="image/x-icon">
-    <link rel="stylesheet" href="/assets/style.css?v=4">
+    <link rel="icon" href="pics/favicon.ico" type="image/x-icon">
+    <link rel="stylesheet" href="/assets/style.css?v=<?= @filemtime('/var/www/assets/style.css') ?>">
 </head>
-<body class="details uptime-page <?= !empty($isDark) ? 'dark-mode' : '' ?>">
+<body class="details uptime-page <?= (!empty($_COOKIE['darkMode']) && $_COOKIE['darkMode'] === 'enabled') ? 'dark-mode' : '' ?>">
 <div id="main">
     <div class="header-main">
         <h1><?= __('uptimepc_main_title', 'Uptime & update des postes') ?></h1>
@@ -48,7 +49,8 @@ $uptimeI18n = [
                 <input type="text" id="searchInput" placeholder="<?= __('search_pc_placeholder', '🔍 Rechercher un PC, un détail (ou taper null pour détails vides)...') ?>" oninput="handleSearchInput()">
                 <span id="clearSearchBtn" onclick="clearSearch()">&times;</span>
             </div>
-            <span id="rowCount">0 <?= __('lbl_results_suffix', 'résultat(s)') ?></span>
+            <span class="help-icon" title="Possibilités de recherche :&#10;• Libre : nom, user, logon, site, IP, détails&#10;• Préfixes : pc:, user:, logon:, site:, ip:, details:&#10;• Statuts : ok, !ok, no_response&#10;• Détails : null, vide, empty (ou !null, !vide, !empty)&#10;• Numérique : prefixe05+ / prefixe05- (ex: user:mag05+, pc:pc10-)">?</span>
+	    <span id="rowCount">0 <?= __('lbl_results_suffix', 'résultat(s)') ?></span>
             <div class="search-filters">
                 <label class="filter-label"><input type="checkbox" id="offline21Checkbox" onchange="filterTable(); saveFilters();"> <strong><?= __('filter_offline_21d', 'Hors ligne > 21j') ?></strong></label>
                 <label class="filter-label"><input type="checkbox" id="bigTimeCheckbox" onchange="filterTable(); saveFilters();"> <strong><?= __('filter_big_time', 'Big Time') ?></strong> (<?= __('filter_big_time_desc', '> 15j & en ligne') ?>)</label>
@@ -58,14 +60,15 @@ $uptimeI18n = [
             <thead>
                 <tr>
                     <th onclick="sortTable('uptimeTable', 0, 'text')"><?= __('col_computer', 'Ordinateur') ?></th>
-                    <th><?= __('col_user', 'Utilisateur') ?></th>
-                    <th><?= __('col_site', 'Site') ?></th>
+                    <th onclick="sortTable('uptimeTable', 1, 'text')"><?= __('col_user', 'Utilisateur') ?></th>
+                    <th onclick="sortTable('uptimeTable', 2, 'text')">Logon</th>
+                    <th onclick="sortTable('uptimeTable', 3, 'text')"><?= __('col_site', 'Site') ?></th>
                     <th><?= __('col_ip', 'IP') ?></th>
-                    <th onclick="sortTable('uptimeTable', 4, 'uptime')"><?= __('col_uptime', 'Uptime') ?></th>
-                    <th onclick="sortTable('uptimeTable', 5, 'status')"><?= __('col_status', 'Status') ?></th>
-                    <th onclick="sortTable('uptimeTable', 6, 'date')"><?= __('col_last_ok_response', 'Dernière réponse OK') ?></th>
-                    <th onclick="sortTable('uptimeTable', 7, 'number')"><?= __('col_updates', 'MAJ') ?></th>
-                    <th onclick="sortTable('uptimeTable', 8, 'number')"><?= __('col_since', 'Depuis') ?></th>
+                    <th onclick="sortTable('uptimeTable', 5, 'uptime')"><?= __('col_uptime', 'Uptime') ?></th>
+                    <th onclick="sortTable('uptimeTable', 6, 'status')"><?= __('col_status', 'Status') ?></th>
+                    <th onclick="sortTable('uptimeTable', 7, 'date')"><?= __('col_last_ok_response', 'Dernière réponse OK') ?></th>
+                    <th onclick="sortTable('uptimeTable', 8, 'number')"><?= __('col_updates', 'MAJ') ?></th>
+                    <th onclick="sortTable('uptimeTable', 9, 'number')"><?= __('col_since', 'Depuis') ?></th>
                     <th><?= __('col_details', 'Détails') ?></th>
                     <th>WakeMe</th>
                 </tr>

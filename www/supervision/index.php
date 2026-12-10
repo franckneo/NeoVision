@@ -12,10 +12,10 @@ $lang = $currentLang ?? 'fr';
 <head>
 <meta charset="UTF-8">
 <title><?= __('login_page_title', 'Connexion Supervision') ?></title>
-<link rel="icon" href="favicon.ico">
-<link rel="stylesheet" href="/assets/style.css?v=3">
+<link rel="icon" href="pics/favicon.ico">
+<link rel="stylesheet" href="/assets/style.css?v=<?= @filemtime('/var/www/assets/style.css') ?>">
 </head>
-<body class="login-page <?= $isDark ? 'dark-mode' : '' ?>">
+<body class="login-page <?= (!empty($_COOKIE['darkMode']) && $_COOKIE['darkMode'] === 'enabled') ? 'dark-mode' : '' ?>">
 <div class="header">
   <div></div>
   <div class="header-buttons">
@@ -24,8 +24,9 @@ $lang = $currentLang ?? 'fr';
 </div>
 <div class="login-container">
 <h2><?= __('login_heading', 'Connexion') ?></h2>
-<img class="logo" src="<?= $isDark ? 'logonuit.png' : 'neovision.png' ?>" alt="Logo">
+<img class="logo" src="<?= $isDark ? 'pics/logoN.png' : 'pics/logoD.png' ?>" alt="Logo">
 <form action="login.php" method="post">
+<input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8')?>">
 <input type="text" name="username" placeholder="<?= __('placeholder_username', 'Identifiant') ?>" required>
 <input type="password" name="password" placeholder="<?= __('placeholder_password', 'Mot de passe') ?>" required>
 <button type="submit"><?= __('btn_login', 'Se connecter') ?></button>

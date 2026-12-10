@@ -33,10 +33,8 @@ if (
     wolLog('Échec : non authentifié');
     wolResponse(false, __('msg_unauthenticated', 'Non authentifié'), 401);
 }
-$data = json_decode(
-    file_get_contents('php://input'),
-    true
-) ?? [];
+$data = json_decode(file_get_contents('php://input'), true) ?? [];
+check_csrf($data);
 $mac = strtoupper(trim((string)($data['mac'] ?? '')));
 $ip  = trim((string)($data['ip'] ?? ''));
 if (!preg_match('/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/', $mac)) {
@@ -66,24 +64,7 @@ function ipInCidr(string $ip, string $cidr): bool
     $mask = -1 << (32 - $bits);
     return (($ipLong & $mask) === ($subnetLong & $mask));
 }
-$accountsFile = '/opt/supervision/data/accounts.json';
-$relaysFile   = '/opt/supervision/data/wol_relays.json';
-$accountsData = json_decode(@file_get_contents('/opt/supervision/data/accounts.json'), true) ?? [];
-$localUser = trim($accountsData['local_user'] ?? '');
-if ($localUser === '') { echo json_encode(['success' => false, 'output' => 'Erreur : aucun utilisateur local défini dans Paramètres.']); exit(); }
-if (is_readable($accountsFile)) {
-    $accounts = json_decode(
-        file_get_contents($accountsFile),
-        true
-    );
-    if (is_array($accounts) && !empty($accounts['local_user'])) {
-        $localUser = trim($accounts['local_user']);
-    }
-}
-$localHome = $localUser === 'root'
-    ? '/root'
-    : "/home/$localUser";
-$sshConfigFile = "$localHome/.ssh/config";
+$relaysFile = '/opt/supervision/data/wol_relays.json';
 $relaysData = is_readable($relaysFile)
     ? json_decode(file_get_contents($relaysFile), true)
     : [];
@@ -97,16 +78,7 @@ foreach (($relaysData['relays'] ?? []) as $relay) {
     }
 }
 if ($targetRelayAlias) {
-    $remoteCommand = '/usr/bin/wakeonlan ' . escapeshellarg($mac);
-    $cmd =
-        '/usr/bin/sudo -n -u ' .
-        escapeshellarg($localUser) .
-        ' /usr/bin/ssh' .
-        ' -F ' . escapeshellarg($sshConfigFile) .
-        ' -o ConnectTimeout=5' .
-        ' -o StrictHostKeyChecking=no' .
-        ' ' . escapeshellarg($targetRelayAlias) .
-        ' ' . escapeshellarg($remoteCommand);
+    $cmd = '/usr/bin/printf %s ' . escapeshellarg("wol\n{$targetRelayAlias}\n{$mac}\n") . ' | /usr/bin/sudo -n -H -u neovision /usr/local/sbin/neovision-ssh';
     $route = "via $targetRelayAlias";
 } else {
     $cmd = '/usr/bin/wakeonlan ' . escapeshellarg($mac);

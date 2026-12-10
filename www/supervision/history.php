@@ -264,20 +264,11 @@ usort(
         return $dir === 'asc' ? $cmp : -$cmp;
     }
 );
-
-$servers = [];
 $types = [];
 foreach ($rows as $row) {
-    if (($row['equipement'] ?? '') !== '') {
-        $servers[$row['equipement']] = true;
-    }
-    if (($row['type'] ?? '') !== '') {
-        $types[$row['type']] = true;
-    }
+    if (($row['type'] ?? '') !== '') $types[$row['type']] = true;
 }
-ksort($servers, SORT_NATURAL | SORT_FLAG_CASE);
 ksort($types, SORT_NATURAL | SORT_FLAG_CASE);
-
 $sortLabels = [
     'debut'      => __('col_start', 'Début'),
     'fin'        => __('col_end', 'Fin'),
@@ -291,20 +282,21 @@ $currentDirLabel = ($dir === 'asc')
     : __('lbl_recent_to_old', 'récent → ancien');
 ?>
 <!DOCTYPE html>
-<html lang="<?= htmlspecialchars($_SESSION['lang'] ?? 'fr') ?>">
+<html lang="<?= htmlspecialchars($currentLang ?? 'fr') ?>">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= __('history_page_title', 'Historique des alertes - NeoVision') ?></title>
-<link rel="stylesheet" href="assets/style.css">
+<title><?= __('history_page_title', 'Historique des alertes - Neovision') ?></title>
+<link rel="icon" href="pics/favicon.ico" type="image/x-icon">
+<link rel="stylesheet" href="/assets/style.css?v=<?= @filemtime('/var/www/assets/style.css') ?>">
 </head>
-<body class="history-body <?= !empty($isDark) ? 'dark-mode' : '' ?>">
+<body class="history-body <?= (!empty($_COOKIE['darkMode']) && $_COOKIE['darkMode'] === 'enabled') ? 'dark-mode' : '' ?>">
 <div class="header">
     <h1 class="history-title"><?= __('history_title', 'Historique des alertes') ?></h1>
     <div class="header-buttons">
         <a href="dashboard.php" class="btn btn-gray"><?= __('btn_back_home', 'Retour à l\'accueil') ?></a>
         <a href="mailing.php" class="btn btn-blue">✉️</a>
-        <a href="syslog.php" class="btn btn-green"><?= __('btn_as400', 'SYSLOG') ?></a>
+        <a href="as400.php" class="btn btn-green"><?= __('btn_as400', 'AS400') ?></a>
         <button id="toggleDarkMode" class="btn btn-gray"><?= __('btn_dark_mode', 'Mode 🌙') ?></button>
         <a href="logout.php" class="btn btn-red"><?= __('btn_logout', 'Se déconnecter') ?></a>
     </div>

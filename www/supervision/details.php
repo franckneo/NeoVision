@@ -2,14 +2,12 @@
 require_once '/var/www/common/init.php';
 if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) { header("Location:index.php"); exit(); }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'refresh') {
+    check_csrf();
     session_write_close();
     header('Content-Type: application/json');
     $server = isset($_POST['server']) ? preg_replace('/[^a-zA-Z0-9_\-]/', '', $_POST['server']) : '';
     if (!empty($server)) {
-        $acc = json_decode(@file_get_contents('/opt/supervision/data/accounts.json'), true);
-        $localUser = (!empty($acc['local_user']) && posix_getpwnam($acc['local_user'])) ? $acc['local_user'] : 'root';
-        $prefix = ($localUser !== 'root') ? "/usr/bin/sudo -u " . escapeshellarg($localUser) . " " : "";
-        $cmd = "{$prefix}/opt/supervision/venv/bin/python /opt/supervision/refresh_server.py " . escapeshellarg($server) . " 2>&1";
+	$cmd = "sudo -n -u neovision /opt/supervision/venv/bin/python /opt/supervision/scripts/refresh_server.py " . escapeshellarg($server) . " 2>&1";
         exec($cmd, $output, $returnCode);
         echo json_encode(['success' => ($returnCode === 0)]);
     } else {
@@ -17,17 +15,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
     exit();
 }
-$LANG = $LANG ?? [];
 ?>
 <!DOCTYPE html>
 <html lang="<?= htmlspecialchars($currentLang ?? 'fr') ?>">
 <head>
 <meta charset="UTF-8">
 <title><?= __('details_page_title', 'Détails du serveur') ?></title>
-<link rel="icon" href="favicon.ico" type="image/x-icon">
-<link rel="stylesheet" href="/assets/style.css?v=2">
+<link rel="icon" href="pics/favicon.ico" type="image/x-icon">
+<link rel="stylesheet" href="/assets/style.css?v=<?= @filemtime('/var/www/assets/style.css') ?>">
 <script>
-const I18N = <?= json_encode($LANG, JSON_UNESCAPED_UNICODE) ?>;
+const I18N = <?= json_encode($LANG, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 function t(k, fallback) { return I18N[k] || fallback || k; }
 const CURRENT_LOCALE = '<?= ($currentLang === "en") ? "en-US" : (($currentLang === "de") ? "de-DE" : (($currentLang === "es") ? "es-ES" : (($currentLang === "it") ? "it-IT" : (($currentLang === "nl") ? "nl-NL" : (($currentLang === "pt") ? "pt-PT" : "fr-FR"))))) ?>';
 </script>
@@ -52,7 +49,7 @@ const CURRENT_LOCALE = '<?= ($currentLang === "en") ? "en-US" : (($currentLang =
             <a href="dashboard.php" class="btn btn-gray"><?= __('btn_back_home', 'Retour à l\'accueil') ?></a>
             <a href="mailing.php" class="btn btn-blue">✉️</a>
             <a href="history.php" class="btn btn-gray"><?= __('btn_history', 'Historique') ?></a>
-            <button id="toggleDarkMode" class="btn btn-gray"><?= __('btn_darkmode', 'Mode 🌙') ?></button>
+            <button id="toggleDarkMode" class="btn btn-gray"><?= __('btn_dark_mode', 'Mode 🌙') ?></button>
             <a href="logout.php" class="btn btn-red"><?= __('btn_logout', 'Se déconnecter') ?></a>
         </div>
     </div>
@@ -68,7 +65,6 @@ const CURRENT_LOCALE = '<?= ($currentLang === "en") ? "en-US" : (($currentLang =
     </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
 <script src="/assets/darkmode.js"></script>
 <script>
@@ -78,7 +74,8 @@ async function triggerRefresh() {
     const btn = document.getElementById("refreshBtn"), originalText = btn.textContent;
     btn.textContent = t('btn_refreshing', 'Mise à jour...'); btn.disabled = true;
     const formData = new FormData();
-    formData.append('action', 'refresh'); formData.append('server', currentServer);
+        formData.append('action', 'refresh'); formData.append('server', currentServer);
+        formData.append('csrf_token', <?= json_encode($_SESSION['csrf_token'] ?? '') ?>);
     try {
         const response = await fetch('details.php', { method: 'POST', body: formData }), result = await response.json();
         if (!result.success) throw new Error(result.error || t('msg_refresh_failed', 'Échec du rafraîchissement'));
@@ -88,13 +85,13 @@ async function triggerRefresh() {
     } catch (e) { alert(t('msg_refresh_error', 'Erreur lors de l\'actualisation')); }
     finally { btn.textContent = originalText; btn.disabled = false; }
 }
-async function fetchServerAlertConfig(){if(SERVER_ALERT_CONFIG)return SERVER_ALERT_CONFIG;try{const r=await fetch('/api/data/alert_config.json?v='+Date.now());SERVER_ALERT_CONFIG=r.ok?await r.json():{};}catch(e){SERVER_ALERT_CONFIG={};}return SERVER_ALERT_CONFIG;}
+async function fetchServerAlertConfig(){if(SERVER_ALERT_CONFIG)return SERVER_ALERT_CONFIG;try{const r=await fetch('/api/data/alert_config.json?file=alert_config.json&v='+Date.now());SERVER_ALERT_CONFIG=r.ok?await r.json():{};}catch(e){SERVER_ALERT_CONFIG={};}return SERVER_ALERT_CONFIG;}
 async function fetchServers(){
     try {
-        const r = await fetch('/api/data/dashboard.json?v=' + Date.now());
+        const r = await fetch('/api/data/dashboard.json?file=dashboard.json&v=' + Date.now());
         if (r.ok) { const data = await r.json(); return data.servers || []; }
     } catch (e) {}
-    const rFallback = await fetch('/api/data/servers.json?v=' + Date.now());
+    const rFallback = await fetch('/api/data/servers.json?file=servers.json&v=' + Date.now());
     if (!rFallback.ok) return [];
     const fbData = await rFallback.json();
     return Array.isArray(fbData) ? fbData : (fbData.servers || []);
@@ -119,10 +116,6 @@ function computeServerLevel(s,cfg){
     if(dObj){
         const list=Array.isArray(dObj)?dObj.map(d=>({n:d.mount||d.filesystem||d.name||d.device||"/",p:parseFloat(String(d.used_percent??d.percent??0).replace('%',''))||0})):Object.entries(dObj).map(([k,v])=>({n:k,p:parseFloat(String(v?.used_percent??v?.percent??0).replace('%',''))||0}));
         const dCfg=srvCfg.disks||{};
-																				  
-																											   
-																	
-						 
         for(const d of list){
             const c=dCfg[d.n]||{},ce=c.crit_enabled??c.enabled??false,we=c.warn_enabled??false;
             if(ce&&d.p>=Number(c.crit_threshold??c.threshold??90))return'critical';
@@ -140,13 +133,6 @@ function computeServerLevel(s,cfg){
             const cl=rawTs.trim();
             if(/^\d{2}\/\d{2}\/\d{4}/.test(cl)){const p=cl.split(/[\sT]+/),dp=p[0].split('/');tsMs=new Date(`${dp[2]}-${dp[1]}-${dp[0]}T${p[1]||'00:00:00'}`).getTime();}
             else{tsMs=new Date(cl.replace(' ','T')).getTime();if(isNaN(tsMs))tsMs=new Date(cl).getTime();}
-															   
-																	   
-																															  
-															   
-				 
-			 
-											
         }
         if(!isNaN(tsMs)){
             const age=(Date.now()-tsMs)/60000;
@@ -161,32 +147,32 @@ function computeServerLevel(s,cfg){
     }
     return lvl;
 }
+
+function escHtml(s){const d=document.createElement('div');d.textContent=s??'';return d.innerHTML;}
 async function renderServerList(servers){
     const cfg=await fetchServerAlertConfig(),ul=document.getElementById("serverList");
-    ul.innerHTML="";
-						  
-											
-    servers.forEach(s=>{const lvl=computeServerLevel(s,cfg);ul.innerHTML+=`<li style="display:flex;align-items:center;gap:6px;"><span class="dot dot-${lvl}" id="dot-${s.name}"></span><a href="details.php?server=${s.name}">${s.name}</a></li>`;});
-	   
+    ul.textContent="";
+    servers.forEach(s=>{const lvl=computeServerLevel(s,cfg),li=document.createElement("li"),dot=document.createElement("span"),a=document.createElement("a");li.className="srv-list-item";dot.className=`dot dot-${lvl}`;dot.id=`dot-${s.name}`;a.href=`details.php?server=${encodeURIComponent(s.name)}`;a.textContent=s.name;li.append(dot,a);ul.appendChild(li);});
 }
+
 async function refreshAll(){
     if(!currentServer) return;
-    const antiCache = `?${Date.now()}`;
+    const antiCache = `&v=${Date.now()}`;
+    const srvEnc = encodeURIComponent(currentServer);
     const [uptime, status, ram, disks, services, osData] = await Promise.all([
-        fetch(`/api/data/${currentServer}_uptime.json${antiCache}`).then(r=>r.json()).catch(()=>null),
-        fetch(`/api/data/${currentServer}_status.json${antiCache}`).then(r=>r.json()).catch(()=>null),
-        fetch(`/api/data/${currentServer}_ram.json${antiCache}`).then(r=>r.json()).catch(()=>[]),
-        fetch(`/api/data/${currentServer}_disks.json${antiCache}`).then(r=>r.json()).catch(()=>[]),
-        fetch(`/api/data/${currentServer}_services.json${antiCache}`).then(r=>r.json()).catch(()=>null),
-        fetch(`/api/data/${currentServer}_os.json${antiCache}`).then(r=>r.json()).catch(()=>null)
+        fetch(`/api/data/${srvEnc}_uptime.json?file=${srvEnc}_uptime.json${antiCache}`).then(r=>r.json()).catch(()=>null),
+        fetch(`/api/data/${srvEnc}_status.json?file=${srvEnc}_status.json${antiCache}`).then(r=>r.json()).catch(()=>null),
+        fetch(`/api/data/${srvEnc}_ram.json?file=${srvEnc}_ram.json${antiCache}`).then(r=>r.json()).catch(()=>[]),
+        fetch(`/api/data/${srvEnc}_disks.json?file=${srvEnc}_disks.json${antiCache}`).then(r=>r.json()).catch(()=>[]),
+        fetch(`/api/data/${srvEnc}_services.json?file=${srvEnc}_services.json${antiCache}`).then(r=>r.json()).catch(()=>null),
+        fetch(`/api/data/${srvEnc}_os.json?file=${srvEnc}_os.json${antiCache}`).then(r=>r.json()).catch(()=>null)
     ]);
     const osEl = document.getElementById("serverOs");
     if (osEl) {
         osEl.textContent = osData && osData.os ? `OS : ${osData.os}` : '';
     }
     renderStats(uptime, status); renderServices(services); renderRamChart(ram); renderDisksChart(disks);
-}
-function renderStats(uptime, status) {
+}function renderStats(uptime, status) {
     let uptimeClass = 'no', uptimeVal = uptime?.uptime || t('val_unreachable', 'Injoignable');
     const unreachable = !uptime || !uptime.uptime || uptime.uptime === 'Injoignable';
     if (unreachable) { uptimeClass = 'error'; }
@@ -197,7 +183,7 @@ function renderStats(uptime, status) {
     }
     const hasUpdates = (status?.status?.updates_pending > 0);
     const updateClass = hasUpdates ? 'warning_stats' : 'no';
-    document.getElementById("statsRow").innerHTML = `<div class="stats-item ${uptimeClass}"><div class="stats-label">${t('label_uptime', 'Uptime')}</div><div class="stats-value">${uptimeVal}</div></div><div class="stats-item ${updateClass}"><div class="stats-label">${t('label_updates', 'Updates')}</div><div class="stats-value">${status?.status?.updates_pending ?? 'N/A'}</div></div><div class="stats-item ${status?.status?.reboot_required ? 'warning_stats' : 'no'}"><div class="stats-label">${t('label_reboot', 'Reboot')}</div><div class="stats-value">${status?.status?.reboot_required ? t('val_yes', 'Oui') : t('val_no', 'Non')}</div></div>`;
+    document.getElementById("statsRow").innerHTML = `<div class="stats-item ${uptimeClass}"><div class="stats-label">${escHtml(t('label_uptime', 'Uptime'))}</div><div class="stats-value">${escHtml(uptimeVal)}</div></div><div class="stats-item ${updateClass}"><div class="stats-label">${escHtml(t('label_updates', 'Updates'))}</div><div class="stats-value">${escHtml(status?.status?.updates_pending ?? 'N/A')}</div></div><div class="stats-item ${status?.status?.reboot_required ? 'warning_stats' : 'no'}"><div class="stats-label">${escHtml(t('label_reboot', 'Reboot'))}</div><div class="stats-value">${escHtml(status?.status?.reboot_required ? t('val_yes', 'Oui') : t('val_no', 'Non'))}</div></div>`;
 }
 function renderServices(servicesData) {
     const container = document.getElementById("servicesRow");
@@ -223,10 +209,11 @@ function renderServices(servicesData) {
             if (service.ports) details = Object.entries(service.ports).map(([port, status]) => `${t('label_port', 'Port')} ${port}: ${status}`).join(" | ");
             else if (service.port) details = `${t('label_port', 'Port')} ${service.port}`;
         }
-        html += `<div class="stats-item ${cssClass}" style="flex: 0 0 calc(33.333% - 14px); max-width: calc(33.333% - 14px); box-sizing: border-box;"><div class="stats-label">${displayName}</div><div class="stats-value">${state}${details ? `<br><small>${details}</small>` : ""}</div></div>`;
+        html += `<div class="stats-item ${cssClass} service-card-item"><div class="stats-label">${escHtml(displayName)}</div><div class="stats-value">${escHtml(state)}${details ? `<br><small>${escHtml(details)}</small>` : ""}</div></div>`;
     }
     container.innerHTML = html;
 }
+
 function renderRamChart(data){
     if(!Array.isArray(data) || !data.length) return;
     const now = new Date(), currentHour = now.getHours() + now.getMinutes() / 60;
@@ -241,7 +228,7 @@ function renderRamChart(data){
     if(!points.length) return;
     const values = points.map(p => p.y), current = values[values.length - 1].toFixed(1), avg = (values.reduce((a,b)=>a+b,0) / values.length).toFixed(1), max = Math.max(...values).toFixed(1);
     const titleElement = document.querySelector("#ramChart").closest(".stat-card").querySelector("h3");
-    titleElement.innerHTML = `${t('chart_ram_title', 'Utilisation de la RAM (24 dernières heures)')} <small style="font-weight:normal;">${t('chart_current', 'Current')}: ${current}% | ${t('chart_avg', 'Avg')}: ${avg}% | ${t('chart_max', 'Max')}: ${max}%</small>`;
+    titleElement.innerHTML = `${escHtml(t('chart_ram_title', 'Utilisation de la RAM (24 dernières heures)'))} <small class="font-normal">${escHtml(t('chart_current', 'Current'))}: ${current}% | ${escHtml(t('chart_avg', 'Avg'))}: ${avg}% | ${escHtml(t('chart_max', 'Max'))}: ${max}%</small>`;
     const mrtgMarker = {
         id: "mrtgMarker",
         afterDraw(chart){

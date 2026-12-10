@@ -13,6 +13,7 @@ if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) {
 }
 $rawInput = file_get_contents('php://input');
 $input = json_decode($rawInput, true);
+check_csrf($input);
 if (!isset($input['servers']) || !is_array($input['servers'])) {
     writeSaveLog("ERREUR : Données JSON reçues invalides. Contenu brut : " . substr($rawInput, 0, 200));
     echo json_encode(['success' => false, 'error' => __('msg_invalid_data', 'Données invalides')]);
@@ -35,20 +36,17 @@ foreach ($oldServers as $s) {
 $newServers = [];
 $renames = [];
 foreach ($input['servers'] as $srv) {
-    $name = trim($srv['name'] ?? '');
-    if (empty($name)) {
-        continue;
-    }
-    $oldName = trim($srv['old_name'] ?? '');
+    $name = preg_replace('/[^a-zA-Z0-9_\-]/', '', trim($srv['name'] ?? ''));
+    if (empty($name)) continue;
+    $oldName = preg_replace('/[^a-zA-Z0-9_\-]/', '', trim($srv['old_name'] ?? ''));
     if (!empty($oldName) && $oldName !== $name) {
         $renames[$oldName] = $name;
     }
     $existingKey = (!empty($oldName) && isset($oldServersMap[$oldName])) ? $oldName : (isset($oldServersMap[$name]) ? $name : null);
     $existing = $existingKey ? $oldServersMap[$existingKey] : [];
-    $entry = [
-        'name' => $name,
-        'ip'   => trim($srv['ip'] ?? '')
-    ];
+    $ip = trim($srv['ip'] ?? '');
+    if ($ip !== '' && !filter_var($ip, FILTER_VALIDATE_IP)) continue;
+    $entry = ['name' => $name, 'ip' => $ip];
     $type = strtolower(trim($srv['type'] ?? $existing['type'] ?? 'windows'));
     $entry['type'] = $type;
     if (!empty($srv['user'])) {
@@ -132,31 +130,37 @@ foreach ($deletedNames as $delName) {
         }
     }
 }
-$saveServersResult = @file_put_contents($serversFile, json_encode($newServers, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-$saveAlertResult = @file_put_contents($alertConfigFile, json_encode($alertConfig, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-foreach ($newServers as $ns) {
-    $sName = $ns['name'];
-    $initFiles = [
-        "{$sName}_uptime.json" => ['timestamp' => '', 'uptime' => 'Injoignable', 'uptime_days' => null],
-        "{$sName}_ram.json" => [],
-        "{$sName}_disks.json" => [],
-        "{$sName}_status.json" => ['timestamp' => '', 'status' => ['updates_pending' => 0, 'reboot_required' => false]],
-        "{$sName}_os.json" => ['timestamp' => '', 'os' => ''],
-        "{$sName}_services.json" => ['timestamp' => '', 'ip' => $ns['ip'], 'services' => []]
-    ];
-    foreach ($initFiles as $fName => $fContent) {
-        $fullPath = $dataDir . $fName;
-        if (!file_exists($fullPath)) {
-            @file_put_contents($fullPath, json_encode($fContent, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-            @chmod($fullPath, 0664);
-        }
-    }
+$serversJson = json_encode($newServers, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$alertJson = json_encode($alertConfig, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+if ($serversJson === false || $alertJson === false) {
+    writeSaveLog("ERREUR CRITIQUE : Échec de conversion JSON.");
+    http_response_code(500);
+    echo json_encode(['success' => false, 'error' => "Erreur de génération JSON"]);
+    exit();
 }
-if ($saveServersResult === false) {
-    writeSaveLog("ERREUR CRITIQUE : Échec d'écriture dans $serversFile (droits www-data ?)");
+$writeAtomic = function ($file, $content) {
+    $tmp = tempnam(dirname($file), basename($file) . '.tmp.');
+    if ($tmp === false) return false;
+    $written = file_put_contents($tmp, $content, LOCK_EX);
+    if ($written !== strlen($content) || !chmod($tmp, 0640) || !rename($tmp, $file)) {
+        @unlink($tmp);
+        return false;
+    }
+    return true;
+};
+if (!$writeAtomic($serversFile, $serversJson)) {
+    writeSaveLog("ERREUR CRITIQUE : Échec d'écriture dans $serversFile");
+    http_response_code(500);
     echo json_encode(['success' => false, 'error' => "Erreur d'écriture dans servers.json"]);
     exit();
 }
+if (!$writeAtomic($alertConfigFile, $alertJson)) {
+    writeSaveLog("ERREUR CRITIQUE : Échec d'écriture dans $alertConfigFile");
+    http_response_code(500);
+    echo json_encode(['success' => false, 'error' => "Erreur d'écriture dans alert_config.json"]);
+    exit();
+}
 writeSaveLog("SUCCÈS : Enregistrement de " . count($newServers) . " serveurs terminé avec succès.");
-@exec('python3 /opt/supervision/build_dashboard.py > /dev/null 2>&1 &');
+$py = file_exists('/opt/supervision/venv/bin/python') ? '/opt/supervision/venv/bin/python' : 'python3';
+@exec("$py /opt/supervision/scripts/build_dashboard.py > /dev/null 2>&1 &");
 echo json_encode(['success' => true]);
